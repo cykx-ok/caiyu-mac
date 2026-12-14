@@ -23,7 +23,7 @@ Local-first · No account · Works offline · No third-party dependencies</p>
 
 | 平台 | 文件 | 系统要求 |
 | --- | --- | --- |
-| macOS | [菜鱼小助手-0.2.0.dmg](https://github.com/cykx-ok/caiyu-mac/releases/latest)（或 `.zip`） | macOS 13+，Apple Silicon / Intel |
+| macOS | [CaiyuAssistant-0.2.0.dmg](https://github.com/cykx-ok/caiyu-mac/releases/latest)（或 `.zip`） | macOS 13+，Apple Silicon / Intel |
 
 打开 dmg，把「菜鱼小助手」拖到 Applications，双击启动。它是菜单栏应用，没有 Dock 图标：点菜单栏上的剪贴板图标打开面板，⌘Q 退出。首次启动如提示「未验证的开发者」，右键 → 打开。
 
