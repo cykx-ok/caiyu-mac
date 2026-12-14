@@ -1,0 +1,144 @@
+import AppKit
+import Combine
+
+struct Power {
+    var health = "—"
+    var cycles = "—"
+    var charge = "—"
+    var state = "正在读取电池…"
+
+    static func read() -> Power {
+        let process = Process()
+        let pipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/sbin/system_profiler")
+        process.arguments = ["SPPowerDataType", "-json"]
+        process.standardOutput = pipe
+        do { try process.run() } catch { return Power(state: "读取失败") }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: [[String: Any]]],
+              let battery = json["SPPowerDataType"]?.first(where: { $0["sppower_battery_charge_info"] != nil }),
+              let current = battery["sppower_battery_charge_info"] as? [String: Any] else { return Power(state: "未检测到电池") }
+        let health = battery["sppower_battery_health_info"] as? [String: Any]
+        let charging = (current["sppower_battery_is_charging"] as? NSString)?.boolValue == true
+        let external = (battery["sppower_battery_charger_connected"] as? NSString)?.boolValue == true
+        return Power(health: health?["sppower_battery_health_maximum_capacity"] as? String ?? "—",
+                     cycles: (health?["sppower_battery_cycle_count"] as? Int).map(String.init) ?? "—",
+                     charge: (current["sppower_battery_state_of_charge"] as? Int).map { "\($0)%" } ?? "—",
+                     state: charging ? "充电中" : external ? "已接电源" : "使用电池")
+    }
+}
+
+struct Usage {
+    var cpu: Int?
+    var memory: Int?
+    var disk: Int?
+    var previous: (UInt32,UInt32,UInt32,UInt32)?
+
+    static func percent(_ used: Double, _ total: Double) -> Int? {
+        guard total > 0 else { return nil }
+        return Int((min(1, max(0, used / total)) * 100).rounded())
+    }
+
+    mutating func sample() {
+        let host = mach_host_self()
+        defer { mach_port_deallocate(mach_task_self_, host) }
+        var load = host_cpu_load_info()
+        var count = mach_msg_type_number_t(MemoryLayout.size(ofValue: load) / 4)
+        let result = withUnsafeMutablePointer(to: &load) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                host_statistics(host, HOST_CPU_LOAD_INFO, $0, &count)
+            }
+        }
+        if result == KERN_SUCCESS {
+            let ticks = load.cpu_ticks
+            if let previous {
+                let busy = Double(ticks.0 &- previous.0) + Double(ticks.1 &- previous.1) + Double(ticks.3 &- previous.3)
+                cpu = Self.percent(busy, busy + Double(ticks.2 &- previous.2))
+            }
+            previous = ticks
+        }
+        var stats = vm_statistics64()
+        count = mach_msg_type_number_t(MemoryLayout.size(ofValue: stats) / 4)
+        let status = withUnsafeMutablePointer(to: &stats) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                host_statistics64(host, HOST_VM_INFO64, $0, &count)
+            }
+        }
+        if status == KERN_SUCCESS {
+            let pages = Double(stats.internal_page_count) - Double(stats.purgeable_count) + Double(stats.wire_count) + Double(stats.compressor_page_count)
+            memory = Self.percent(pages * Double(vm_kernel_page_size), Double(ProcessInfo.processInfo.physicalMemory))
+        }
+        if let volume = try? URL(fileURLWithPath: "/System/Volumes/Data").resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityKey]),
+           let total = volume.volumeTotalCapacity, let free = volume.volumeAvailableCapacity {
+            disk = Self.percent(Double(total - free), Double(total))
+        }
+    }
+}
+
+final class Monitor: ObservableObject {
+    let pond = Pond()
+    let fan = FanControl()
+    @Published var page = 0
+    @Published var power = Power()
+    @Published var usage = Usage()
+    @Published var history: [String] = []
+    @Published var message = ""
+    @Published var applying = false
+    @Published var light = UserDefaults.standard.bool(forKey: "day") { didSet { UserDefaults.standard.set(light, forKey: "day") } }
+    @Published var card = UserDefaults.standard.object(forKey: "card") as? Bool ?? true { didSet { UserDefaults.standard.set(card, forKey: "card"); showCard?() } }
+    @Published var floating = UserDefaults.standard.bool(forKey: "float") { didSet { UserDefaults.standard.set(floating, forKey: "float"); showCard?(); showAquarium?() } }
+    @Published var aquarium = UserDefaults.standard.object(forKey: "aquarium") as? Bool ?? true { didSet { UserDefaults.standard.set(aquarium, forKey: "aquarium"); showAquarium?() } }
+    /// 0 = Mac 键盘，1 = Windows 键盘；只影响热力图的底行和修饰键名称。
+    @Published var keyboardLayout = Pond.windowsKeyboard ? 1 : 0 { didSet { Pond.windowsKeyboard = keyboardLayout == 1 } }
+    @Published var pondTab = 0
+    let openPond = PassthroughSubject<Void, Never>()
+    @Published var recording = UserDefaults.standard.object(forKey: "record") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(recording, forKey: "record")
+            clipboardTimer?.invalidate()
+            guard recording else { return }
+            lastChange = NSPasteboard.general.changeCount
+            clipboardTimer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: true) { [weak self] _ in self?.poll(.general) }
+        }
+    }
+    var showCard: (() -> Void)?
+    var showAquarium: (() -> Void)?
+    private var lastChange = -1
+    private var clipboardTimer: Timer?
+    private var refreshing = false
+
+    func start() {
+        usage.sample()
+        refreshPower()
+        Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.usage.sample() }
+        Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.refreshPower() }
+    }
+
+    func refreshPower() {
+        guard !refreshing else { return }
+        refreshing = true
+        DispatchQueue.global(qos: .utility).async {
+            let snapshot = Power.read()
+            DispatchQueue.main.async { self.power = snapshot; self.refreshing = false }
+        }
+    }
+
+    func poll(_ board: NSPasteboard) {
+        guard lastChange != board.changeCount else { return }
+        lastChange = board.changeCount
+        let excluded = ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType", "org.nspasteboard.AutoGeneratedType", "org.nspasteboard.SensitiveType", "com.agilebits.onepassword"]
+        guard let types = board.types, !types.contains(where: { excluded.contains($0.rawValue) }),
+              let text = board.string(forType: .string), text.utf8.count <= 65536,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        history = [text] + history.filter { $0 != text }.prefix(49)
+    }
+
+    func copy(_ text: String) {
+        let board = NSPasteboard.general
+        board.clearContents()
+        board.setString(text, forType: .string)
+        lastChange = board.changeCount
+        NSApp.hide(nil)
+    }
+}

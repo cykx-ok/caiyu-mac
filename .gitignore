@@ -1,0 +1,14 @@
+.DS_Store
+
+# 构建产物（安装包走 GitHub Releases，不进仓库）
+*.app
+*.dmg
+*.zip
+*.icns
+build/
+.build/
+dist/
+
+# 本地录屏与临时文件
+*.mov
+*.log

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>io.github.cykx-ok.caiyu-mac</string>
+<key>CFBundleName</key><string>菜鱼小助手</string>
+<key>CFBundleIconFile</key><string>Caiyu.icns</string>
+<key>CFBundleExecutable</key><string>Caiyu</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>0.2.0</string>
+<key>CFBundleVersion</key><string>2</string>
+<key>LSMinimumSystemVersion</key><string>13.0</string>
+<key>LSUIElement</key><true/>
+<key>NSPasteboardUsageDescription</key><string>仅在开启剪贴板历史后读取新复制的文本，退出即清除。</string>
+</dict></plist>

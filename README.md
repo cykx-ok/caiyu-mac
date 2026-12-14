@@ -1,0 +1,135 @@
+<p align="center"><img src="screenshots/icon.png" width="96" alt="菜鱼小助手图标 / Caiyu Assistant icon"></p>
+<h1 align="center">菜鱼小助手 · Caiyu Assistant</h1>
+<p align="center">住在 macOS 菜单栏里的本地小工具：电池、剪贴板、桌面卡片、风扇、温度，还有一条靠敲键盘长大的鱼。<br>
+A local-first menu bar toolkit for macOS — battery, clipboard, desktop card, fan, temperature, and a fish that grows as you type.</p>
+<p align="center">
+  <img src="https://img.shields.io/badge/macOS-13%2B-5b5bd6?style=flat-square" alt="macOS 13+">
+  <img src="https://img.shields.io/badge/SwiftUI-Swift%205.9-5b5bd6?style=flat-square" alt="SwiftUI">
+  <img src="https://img.shields.io/badge/%E8%AF%AD%E8%A8%80-%E4%B8%AD%E6%96%87%20%7C%20English-3fbf7f?style=flat-square" alt="中文 / English">
+  <img src="https://img.shields.io/badge/%E6%95%B0%E6%8D%AE-%E6%9C%AC%E5%9C%B0%E5%AD%98%E5%82%A8-5b5bd6?style=flat-square" alt="数据本地存储">
+  <img src="https://img.shields.io/badge/license-MIT-5b5bd6?style=flat-square" alt="MIT">
+</p>
+<p align="center">本地存储 · 无需注册 · 离线可用 · 无第三方依赖<br>
+Local-first · No account · Works offline · No third-party dependencies</p>
+
+[下载安装](#下载安装--download) · [键盘鱼塘](#键盘鱼塘--keyboard-pond) · [界面截图](#界面截图--screenshots) · [从源码构建](#从源码构建--build-from-source) · [隐私说明](#隐私说明--privacy) · [English](#english)
+
+![菜鱼小助手演示：鱼塘五个子视图轮播，从日间切到深海主题；热力图、成就、图鉴和键盘习惯报告](screenshots/demo.gif)
+
+> 演示使用模拟数据录制。安装包见下方下载。
+> The demo was recorded with sample data. See the download table below.
+
+## 下载安装 / Download
+
+| 平台 | 文件 | 系统要求 |
+| --- | --- | --- |
+| macOS | [菜鱼小助手-0.2.0.dmg](https://github.com/cykx-ok/caiyu-mac/releases/latest)（或 `.zip`） | macOS 13+，Apple Silicon / Intel |
+
+打开 dmg，把「菜鱼小助手」拖到 Applications，双击启动。它是菜单栏应用，没有 Dock 图标：点菜单栏上的剪贴板图标打开面板，⌘Q 退出。首次启动如提示「未验证的开发者」，右键 → 打开。
+
+首次使用建议：到「鱼塘」页点「开启统计」，允许「输入监控」，之后每次启动会自动续上统计；剪贴板历史和桌面鱼缸默认开启，可随时在面板里关掉。
+
+## 六个页面 / Six pages
+
+| 页面 | 做什么 | 默认 |
+| --- | --- | --- |
+| 电池 | 电量、功率充放方向、循环次数、健康度，正在充电或放电时给出简短判断 | 开 |
+| 剪贴板 | 只记录新复制的文本，按时间倒序，点击回填并复制，可搜索、置顶、删除；密码管理器与敏感类型自动跳过 | 记录开启 |
+| 桌面 | 一张贴在桌面的资源卡片（CPU、内存、磁盘、网络），可拖动、记住位置，可选置顶 | 卡片开启，置顶关闭 |
+| 风扇 | 读取风扇转速，实验性的手动转速（需要管理员权限，可随时恢复系统自动） | 系统自动 |
+| 温度 | CPU、电池、GPU、闪存等温度传感器，按分钟刷新 | 开 |
+| 鱼塘 | 键盘统计与成长：热力图、成就、图鉴、习惯报告、桌面鱼缸 | 统计需授权一次，之后自动 |
+
+## 键盘鱼塘 / Keyboard pond
+
+每敲一次键喂一粒鱼粮。累计 100、500、2,000、5,000、15,000、50,000、100,000、300,000、1,000,000 次分别进化，从泡泡鱼苗长到百万星海鲸；休息不会降级。等级越高场景越丰富：Lv.3 起有水草，Lv.4 珊瑚，Lv.5 气泡，Lv.6 海星，Lv.7 月亮，Lv.8 星海。最常用的三个键会变成跟游的小鱼。
+
+鱼塘页有五个子视图，共用「今日 / 近 7 天 / 累计」范围：
+
+| 子视图 | 内容 |
+| --- | --- |
+| 鱼塘 | 等级、海域、进化进度、今日次数、连击与活跃天数、24 小时频率图、常用键小鱼，「桌面鱼缸」开关 |
+| 热力图 | 整块键盘按次数点亮，最热的键换成杏色；可切换 **Mac / Windows 键盘布局**（底行与 ⌘⌥⌃ / Win Alt Ctrl 的叫法随之变化）；显示覆盖键位数、左右手与共用比例、偏爱的行排、前五名键位 |
+| 成就 | 17 项成就按累计记录解锁：万次敲击、快捷键大师、深夜码农、七日连击、左右开弓…… |
+| 图鉴 | 14 种鱼由不同习惯吸引：空格鳐、回车旗鱼、夜光水母、百万星海鲸……点卡片看条件与进度 |
+| 报告 | 今日结算、近 7 天汇总、习惯画像（文字创作者 / 快捷键达人 / 精雕细琢型 / 导航探索者 / 数字猎手 / 均衡全能型）、作息类型、左右手与行排偏好、键位覆盖率、修正率、敲击构成；可把周报图片保存到桌面或直接分享 |
+
+桌面鱼缸是一个独立的小面板，小鱼在桌面上游动，可拖动并记住位置，跟随日间 / 深海主题。
+
+## 界面截图 / Screenshots
+
+| 鱼塘（日间） | 鱼塘（深海） |
+| --- | --- |
+| ![鱼塘日间](screenshots/pond-day.png) | ![鱼塘深海](screenshots/pond-night.png) |
+
+| 热力图（Mac 布局） | 热力图（Windows 布局） |
+| --- | --- |
+| ![热力图 Mac](screenshots/heatmap-mac.png) | ![热力图 Windows](screenshots/heatmap-windows.png) |
+
+| 成就 | 图鉴 |
+| --- | --- |
+| ![成就](screenshots/achievements.png) | ![图鉴](screenshots/species.png) |
+
+| 习惯报告 | 可分享的周报图片 | 桌面鱼缸 |
+| --- | --- | --- |
+| ![报告](screenshots/report.png) | ![周报](screenshots/report-poster.png) | ![桌面鱼缸](screenshots/aquarium.png) |
+
+## 从源码构建 / Build from source
+
+需要 Xcode Command Line Tools（Swift 5.9+）和 `rsvg-convert`（用来把 `docs/caiyu/banner.svg` 的元素渲染成图标与插画）。
+
+```bash
+bash build.sh                 # 产出 build/菜鱼小助手.app
+open build/菜鱼小助手.app      # 启动；--args --open-window 可直接打开到鱼塘页
+./build/菜鱼小助手.app/Contents/MacOS/Caiyu --check   # 自检：数据模型断言 + 双主题截图到 build/
+```
+
+`--demo` 会用模拟数据在一个独立窗口里轮播鱼塘的五个子视图，供录屏；`tools/makegif.swift` 把录屏转成 GIF：
+
+```bash
+swiftc -O tools/makegif.swift -o build/makegif
+screencapture -v -V 19 demo.mov
+./build/makegif demo.mov screenshots/demo.gif 7 640 <x> <y> <w> <h>
+```
+
+## 隐私说明 / Privacy
+
+- 不联网，不上传，不注册。
+- 剪贴板：只在你开启「记录新复制的文本」后读取新复制的内容，最多 50 条，仅存内存，退出即清除；带密码管理器标记或系统敏感类型的内容会跳过。
+- 键盘鱼塘：只记录键位次数、每小时总数、累计经验、活跃天数与解锁时间；不记录字符、输入顺序、逐次时间戳或应用名称。每日明细保留 7 个自然日，累计计数长期保留在本机偏好设置。系统安全输入（如密码框）期间自动跳过。
+- 风扇与温度：只读取传感器；手动风扇需要管理员权限，可随时恢复系统自动。
+
+## English
+
+Caiyu Assistant is a native macOS menu bar app written in SwiftUI with no third-party dependencies. Everything stays on your Mac: no network, no account, no analytics.
+
+**Pages**
+
+- **Battery** — charge, power direction, cycles and health, with a one-line reading of whether the Mac is charging or draining.
+- **Clipboard** — records newly copied text (on by default), newest first, click to copy back, search, pin or delete; password-manager and sensitive pasteboard types are skipped. History lives in memory and is cleared on quit.
+- **Desktop** — a floating resource card (CPU, memory, disk, network) that can be dragged and remembers its position; optional "above other windows".
+- **Fan** — fan RPM and an experimental manual speed (admin required, system auto can be restored any time).
+- **Temperature** — CPU, battery, GPU and flash temperature sensors, refreshed every minute.
+- **Keyboard pond** — a typing tracker that turns keystrokes into fish food.
+
+**Keyboard pond**
+
+Every key press feeds the fish. It evolves at 100, 500, 2,000, 5,000, 15,000, 50,000, 100,000, 300,000 and 1,000,000 lifetime presses, from a bubble fry to a million-press star whale, and never loses levels. The scene gains seaweed, coral, bubbles, a starfish, the moon and a galaxy as you level up, and your three most-used keys swim along as small fish.
+
+Five sub-views share a today / last 7 days / lifetime range:
+
+- **Pond** — level, sea zone, evolution progress, today's count, streak and active days, 24-hour frequency chart, and the desktop aquarium toggle.
+- **Heatmap** — the whole keyboard lights up by press count with the hottest key in apricot; switch between **Mac and Windows layouts** (bottom row and ⌘⌥⌃ vs Win/Alt/Ctrl labels); shows key coverage, left/right/shared hand share, favourite row and the top five keys.
+- **Achievements** — 17 milestones tracked over your lifetime (10k presses, shortcut master, night owl, seven-day streak…).
+- **Collection** — 14 fish attracted by different habits (space ray, enter sailfish, night jellyfish, million-press whale…), with unlock conditions and progress.
+- **Report** — today's summary, 7-day totals, a typing profile (writer / shortcut power user / polisher / navigator / number hunter / all-rounder), chronotype, hand and row preference, key coverage, correction rate and key composition; export a shareable weekly report image.
+
+The desktop aquarium is a small separate panel where the fish swims on your desktop; drag it anywhere and it remembers the spot.
+
+**Keyboard tracking and privacy**
+
+The pond stores per-key counts, hourly totals, lifetime experience, active days and unlock dates — never characters, input order, per-event timestamps or app names. Daily details are kept for 7 days; lifetime counters stay in local preferences. Tracking pauses automatically during secure input (password fields). Enable it once in the pond page (macOS asks for Input Monitoring permission); it resumes on launch afterwards.
+
+## License
+
+MIT © 2026 cykx-ok
