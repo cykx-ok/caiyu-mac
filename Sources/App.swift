@@ -63,6 +63,14 @@ final class Delegate: NSObject, NSApplicationDelegate {
             .clipShape(RoundedRectangle(cornerRadius: 18)))
         window.setFrameOrigin(NSPoint(x: 1000, y: 190))
         window.orderFrontRegardless()
+        // 左侧再放一个桌面鱼缸，录屏时可以单独裁出小鱼游动。
+        let tank = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 340, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
+        tank.backgroundColor = NSColor(calibratedRed: 18/255, green: 26/255, blue: 50/255, alpha: 1)
+        tank.isOpaque = false
+        tank.level = .floating
+        tank.contentView = NSHostingView(rootView: AquariumView(model: model, pond: model.pond))
+        tank.setFrameOrigin(NSPoint(x: 640, y: 400))
+        tank.orderFrontRegardless()
         model.page = 5
         var tick = 0
         Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] timer in
