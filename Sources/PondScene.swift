@@ -130,15 +130,17 @@ struct PondScene: View {
     let light: Bool
     let stage: Int
     var companions: [CGFloat] = []
+    /// 不可见时暂停；`--check` 或系统减少动态时保持静帧。
+    var paused = false
     @Environment(\.accessibilityReduceMotion) private var reduced
-    private var still: Bool { reduced || CommandLine.arguments.contains("--check") }
+    private var still: Bool { paused || reduced || CommandLine.arguments.contains("--check") }
     private let companionColors: [(Int, Int)] = [(0x9EF6D7, 0x62BDD9), (0xFFBF8E, 0xF08A5B), (0x91B6FF, 0x62BDD9)]
 
     var body: some View {
         GeometryReader { proxy in
             let width = proxy.size.width, height = proxy.size.height
             let scale = min(width / 118, height / 72)
-            TimelineView(.animation(minimumInterval: 1/20, paused: still)) { tick in
+            TimelineView(.animation(minimumInterval: 1/12, paused: still)) { tick in
                 let phase = still ? 0 : tick.date.timeIntervalSinceReferenceDate * .pi / 3
                 ZStack {
                     if stage >= 7 { galaxy(width: width, height: height, scale: scale, phase: phase) }
@@ -266,7 +268,7 @@ struct AquariumView: View {
                 Spacer()
                 Text("Lv.\(pond.log.stage + 1) \(PondLog.titles[pond.log.stage])").font(.caption).foregroundColor(model.mint).lineLimit(1)
             }
-            PondScene(light: model.light, stage: pond.log.stage, companions: companions)
+            PondScene(light: model.light, stage: pond.log.stage, companions: companions, paused: model.aquariumOccluded)
             HStack {
                 Text("今日 \(today.total) 次").monospacedDigit()
                 Spacer()

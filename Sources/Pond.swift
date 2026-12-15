@@ -149,6 +149,35 @@ struct PondLog: Codable {
         Habits(day: data(for: range, now: now), career: range == .lifetime ? career : nil)
     }
 
+    /// 恢复备份时合并：所有计数只增不减，解锁记录取较早日期，避免换机或重复导入丢数据。
+    func merged(with other: PondLog) -> PondLog {
+        var result = self
+        for (date, day) in other.days {
+            var current = result.days[date] ?? Day()
+            for (code, count) in day.counts { current.counts[code] = max(current.counts[code] ?? 0, count) }
+            for hour in current.hours.indices { current.hours[hour] = max(current.hours[hour], day.hours[hour]) }
+            current.shortcuts = max(current.shortcuts, day.shortcuts)
+            result.days[date] = current
+        }
+        result.lifetime = max(lifetime, other.lifetime)
+        result.career.keys = career.keys.merging(other.career.keys) { max($0, $1) }
+        for hour in result.career.hours.indices { result.career.hours[hour] = max(career.hours[hour], other.career.hours[hour]) }
+        for day in result.career.weekdays.indices { result.career.weekdays[day] = max(career.weekdays[day], other.career.weekdays[day]) }
+        result.career.activeDays = max(career.activeDays, other.career.activeDays)
+        result.career.lastDay = [career.lastDay, other.career.lastDay].compactMap { $0 }.max()
+        if other.career.bestDay > career.bestDay {
+            result.career.bestDay = other.career.bestDay
+            result.career.bestDayDate = other.career.bestDayDate
+        }
+        result.career.streak = max(career.streak, other.career.streak)
+        result.career.bestStreak = max(career.bestStreak, other.career.bestStreak)
+        result.career.shortcuts = max(career.shortcuts, other.career.shortcuts)
+        result.career.achievements = career.achievements.merging(other.career.achievements) { min($0, $1) }
+        result.career.species = career.species.merging(other.career.species) { min($0, $1) }
+        result.trim(Date())
+        return result
+    }
+
     /// 演示与诊断用的模拟记录：三天、夜间也有敲击、带组合键，足以点亮大部分成就和鱼种。
     static func sample(now: Date = Date()) -> PondLog {
         var sample = PondLog()
@@ -401,6 +430,24 @@ final class Pond: ObservableObject {
     func preview(_ sample: PondLog) {
         guard defaults == nil else { return }
         log = sample
+    }
+
+    /// 导出一份不含输入内容的统计备份，默认放桌面。
+    func exportBackup() throws -> URL {
+        let data = try JSONEncoder().encode(log)
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop/菜鱼鱼塘备份-\(formatter.string(from: Date())).json")
+        try data.write(to: url, options: .atomic)
+        return url
+    }
+
+    /// 导入备份并与现有记录合并，只增不减。
+    func restoreBackup(from url: URL) throws {
+        let saved = try JSONDecoder().decode(PondLog.self, from: try Data(contentsOf: url))
+        log = log.merged(with: saved)
+        dirty = true
+        save()
     }
 
     /// 上次是用户自己开启的统计，且系统已授权，启动时直接续上；不主动弹系统授权。

@@ -61,36 +61,44 @@ struct Dashboard: View {
     @Binding var page: Int
     @Binding var pondTab: Int
     @State private var search = ""
+    @State private var showSettings = false
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 Text("菜鱼小助手").font(.system(size: 21, weight: .semibold))
                 Spacer()
+                Button { withAnimation(.easeInOut(duration: 0.18)) { showSettings.toggle() } } label: { Image(systemName: showSettings ? "chevron.left" : "gearshape") }
+                    .help(showSettings ? "Back" : "Settings").accessibilityLabel(showSettings ? "Back" : "Settings")
+                    .keyboardShortcut(",", modifiers: .command)
                 Button { model.light.toggle() } label: { Image(systemName: model.light ? "moon" : "sun.max") }
                     .help("切换日间 / 深海").accessibilityLabel("切换主题").keyboardShortcut("d")
                 Button { NSApp.terminate(nil) } label: { Image(systemName: "power") }
                     .help("退出菜鱼小助手").accessibilityLabel("退出").keyboardShortcut("q")
             }
-            Picker("功能", selection: $page) {
-                Text("电池").tag(0)
-                Text("剪贴板").tag(1)
-                Text("桌面").tag(2)
-                Text("风扇").tag(3)
-                Text("温度").tag(4)
-                Text("鱼塘").tag(5)
-            }.labelsHidden().pickerStyle(.segmented)
-            switch page {
-            case 1: clipboard
-            case 3: FanView(model: model, fan: model.fan)
-            case 4: TemperatureView(model: model)
-            case 5: PondView(model: model, pond: model.pond, tab: $pondTab)
-            case 2:
-                ResourceCard(model: model)
-                Toggle("显示桌面卡片", isOn: $model.card)
-                Toggle("置于其他窗口上方", isOn: $model.floating).disabled(!model.card)
-                Text("拖动卡片可调整位置，松开后自动记住。磁盘显示启动盘已用比例。")
-                    .foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
-            default: battery
+            if showSettings {
+                SettingsView(model: model)
+            } else {
+                Picker("功能", selection: $page) {
+                    Text("电池").tag(0)
+                    Text("剪贴板").tag(1)
+                    Text("桌面").tag(2)
+                    Text("风扇").tag(3)
+                    Text("温度").tag(4)
+                    Text("鱼塘").tag(5)
+                }.labelsHidden().pickerStyle(.segmented)
+                switch page {
+                case 1: clipboard
+                case 3: FanView(model: model, fan: model.fan)
+                case 4: TemperatureView(model: model)
+                case 5: PondView(model: model, pond: model.pond, tab: $pondTab)
+                case 2:
+                    ResourceCard(model: model)
+                    Toggle("显示桌面卡片", isOn: $model.card)
+                    Toggle("置于其他窗口上方", isOn: $model.floating).disabled(!model.card)
+                    Text("拖动卡片可调整位置，松开后自动记住。磁盘显示启动盘已用比例。")
+                        .foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
+                default: battery
+                }
             }
             Spacer(minLength: 0)
         }
@@ -98,7 +106,7 @@ struct Dashboard: View {
         .frame(width: 356, height: page == 5 ? 500 : 424, alignment: .topLeading).padding(20)
         .foregroundColor(model.ink).background(model.background)
         .environment(\.colorScheme, model.light ? .light : .dark)
-        .onReceive(model.openPond) { page = 5 }
+        .onReceive(model.openPond) { page = 5; showSettings = false }
     }
 
     var battery: some View {
@@ -142,7 +150,7 @@ struct Dashboard: View {
                 .foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
             if model.history.isEmpty {
                 VStack(spacing: 12) {
-                    Fish(light: model.light)
+                    Fish(light: model.light, paused: !model.popoverVisible)
                     Text(model.recording ? "复制一段文字，历史会出现在这里" : "开启后，只记录新复制的内容")
                 }.foregroundColor(model.muted).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -166,9 +174,10 @@ struct Dashboard: View {
 
 struct Fish: View {
     let light: Bool
+    var paused = false
     @Environment(\.accessibilityReduceMotion) var reduce
     var body: some View {
-        let still = reduce || CommandLine.arguments.contains("--check")
+        let still = paused || reduce || CommandLine.arguments.contains("--check")
         TimelineView(.animation(minimumInterval: 1/24, paused: still)) { timeline in
             let time = still ? 0 : timeline.date.timeIntervalSinceReferenceDate
             ZStack {

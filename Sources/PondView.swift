@@ -115,7 +115,7 @@ struct PondView: View {
     private func growth(companions: [CGFloat]) -> some View {
         let today = log.data(for: .today).total
         return HStack(spacing: 8) {
-            PondScene(light: model.light, stage: log.stage, companions: companions).frame(width: 126, height: 82)
+            PondScene(light: model.light, stage: log.stage, companions: companions, paused: !model.popoverVisible).frame(width: 126, height: 82)
             VStack(alignment: .leading, spacing: 6) {
                 Text("Lv.\(log.stage + 1)  \(PondLog.titles[log.stage])").font(.headline).lineLimit(1).minimumScaleFactor(0.8)
                 Text("海域 · \(log.zone)\(ecologyNote())").font(.caption).foregroundColor(apricot).lineLimit(1).minimumScaleFactor(0.8)

@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import ServiceManagement
 
 struct Power {
     var health = "—"
@@ -86,12 +87,17 @@ final class Monitor: ObservableObject {
     @Published var message = ""
     @Published var applying = false
     @Published var light = UserDefaults.standard.bool(forKey: "day") { didSet { UserDefaults.standard.set(light, forKey: "day") } }
-    @Published var card = UserDefaults.standard.object(forKey: "card") as? Bool ?? true { didSet { UserDefaults.standard.set(card, forKey: "card"); showCard?() } }
+    @Published var card = UserDefaults.standard.object(forKey: "card") as? Bool ?? true { didSet { UserDefaults.standard.set(card, forKey: "card"); showCard?(); syncUsageTimer() } }
     @Published var floating = UserDefaults.standard.bool(forKey: "float") { didSet { UserDefaults.standard.set(floating, forKey: "float"); showCard?(); showAquarium?() } }
     @Published var aquarium = UserDefaults.standard.object(forKey: "aquarium") as? Bool ?? true { didSet { UserDefaults.standard.set(aquarium, forKey: "aquarium"); showAquarium?() } }
     /// 0 = Mac 键盘，1 = Windows 键盘；只影响热力图的底行和修饰键名称。
     @Published var keyboardLayout = Pond.windowsKeyboard ? 1 : 0 { didSet { Pond.windowsKeyboard = keyboardLayout == 1 } }
     @Published var pondTab = 0
+    /// 弹窗关闭、鱼缸完全被遮住时暂停场景动画，降低后台耗电。
+    @Published var popoverVisible = false { didSet { syncUsageTimer() } }
+    @Published var aquariumOccluded = false
+    @Published var launchAtLogin = SMAppService.mainApp.status == .enabled
+    @Published var settingsMessage = ""
     let openPond = PassthroughSubject<Void, Never>()
     @Published var recording = UserDefaults.standard.object(forKey: "record") as? Bool ?? true {
         didSet {
@@ -104,15 +110,40 @@ final class Monitor: ObservableObject {
     }
     var showCard: (() -> Void)?
     var showAquarium: (() -> Void)?
+
+    func refreshLaunchAtLogin() { launchAtLogin = SMAppService.mainApp.status == .enabled }
+
+    func setLaunchAtLogin(_ enabled: Bool) {
+        settingsMessage = ""
+        do {
+            if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+        } catch {
+            settingsMessage = error.localizedDescription
+        }
+        launchAtLogin = SMAppService.mainApp.status == .enabled
+    }
     private var lastChange = -1
     private var clipboardTimer: Timer?
+    private var usageTimer: Timer?
     private var refreshing = false
 
     func start() {
         usage.sample()
         refreshPower()
-        Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.usage.sample() }
+        syncUsageTimer()
         Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.refreshPower() }
+    }
+
+    private func syncUsageTimer() {
+        let active = card || popoverVisible
+        if active {
+            guard usageTimer == nil else { return }
+            usage.sample()
+            usageTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.usage.sample() }
+        } else {
+            usageTimer?.invalidate()
+            usageTimer = nil
+        }
     }
 
     func refreshPower() {

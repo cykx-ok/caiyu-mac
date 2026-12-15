@@ -41,6 +41,16 @@ enum Diagnostics {
         precondition(decoded.lifetime == sample.lifetime && decoded.career.keys == sample.career.keys && decoded.career.species.count == sample.career.species.count)
         let legacy = try! JSONDecoder().decode(PondLog.self, from: Data(#"{"lifetime":5,"days":[]}"#.utf8))
         precondition(legacy.lifetime == 5 && legacy.career.keys.isEmpty && legacy.data(for: .week).shortcuts == 0)
+        var lower = PondLog()
+        for _ in 0..<5 { lower.add(0, at: now) }
+        let merged = sample.merged(with: lower)
+        precondition(merged.lifetime == sample.lifetime && merged.career.keys[0] == sample.career.keys[0] && merged.career.achievements.count == sample.career.achievements.count)
+        let backupURL = FileManager.default.temporaryDirectory.appendingPathComponent("caiyu-backup-check.json")
+        try! JSONEncoder().encode(lower).write(to: backupURL)
+        let restored = Pond(preview: true)
+        try! restored.restoreBackup(from: backupURL)
+        precondition(restored.log.lifetime == 5 && restored.log.career.keys == [0: 5] && restored.log.career.achievements["first"] != nil)
+        try? FileManager.default.removeItem(at: backupURL)
         let test = Pond(preview: true)
         test.preview(sample)
         test.reset()
@@ -103,6 +113,11 @@ enum Diagnostics {
             model.keyboardLayout = initialLayout
             model.pondTab = 0
             render(AquariumView(model: model, pond: model.pond), "\(theme)-aquarium")
+            let settings = SettingsView(model: model)
+                .padding(20).frame(width: 356, height: 424, alignment: .topLeading)
+                .foregroundColor(model.ink).background(model.background)
+                .environment(\.colorScheme, light ? .light : .dark)
+            render(settings, "\(theme)-settings")
             render(PondScene(light: light, stage: 6).frame(width: 236, height: 144).background(model.background), "\(theme)-scene")
             render(VStack {
                 HStack { Art.fish.resizable().scaledToFit().frame(width: 90); Art.current.resizable().frame(width: 90, height: 30) }

@@ -23,11 +23,11 @@ Local-first · No account · Works offline · No third-party dependencies</p>
 
 | 平台 | 文件 | 系统要求 |
 | --- | --- | --- |
-| macOS | [CaiyuAssistant-0.2.0.dmg](https://github.com/cykx-ok/caiyu-mac/releases/latest)（或 `.zip`） | macOS 13+，Apple Silicon / Intel |
+| macOS | [CaiyuAssistant-0.3.0.dmg](https://github.com/cykx-ok/caiyu-mac/releases/latest)（或 `.zip`） | macOS 13+，Apple Silicon / Intel |
 
 打开 dmg，把「菜鱼小助手」拖到 Applications，双击启动。它是菜单栏应用，没有 Dock 图标：点菜单栏上的剪贴板图标打开面板，⌘Q 退出。首次启动如提示「未验证的开发者」，右键 → 打开。
 
-首次使用建议：到「鱼塘」页点「开启统计」，允许「输入监控」，之后每次启动会自动续上统计；剪贴板历史和桌面鱼缸默认开启，可随时在面板里关掉。
+首次使用建议：到「鱼塘」页点「开启统计」，允许「输入监控」，之后每次启动会自动续上统计；剪贴板历史和桌面鱼缸默认开启，可随时在面板里关掉。面板右上角的齿轮（⌘,）可以打开设置。
 
 ## 六个页面 / Six pages
 
@@ -39,6 +39,15 @@ Local-first · No account · Works offline · No third-party dependencies</p>
 | 风扇 | 读取风扇转速，实验性的手动转速（需要管理员权限，可随时恢复系统自动） | 系统自动 |
 | 温度 | CPU、电池、GPU、闪存等温度传感器，按分钟刷新 | 开 |
 | 鱼塘 | 键盘统计与成长：热力图、成就、图鉴、习惯报告、桌面鱼缸 | 统计需授权一次，之后自动 |
+
+## 设置与备份 / Settings & backup
+
+点面板右上角的齿轮（或按 ⌘,）打开设置：
+
+- **开机自动启动**：登录后在菜单栏待命，不打开窗口。
+- **桌面组件**：集中开关桌面卡片、桌面鱼缸和「置于其他窗口上方」。
+- **鱼塘数据**：导出 JSON 备份到桌面，或在换机 / 重装后恢复。备份只含键位计数、累计经验、解锁记录，不含输入内容；恢复时与现有记录合并，只增不减。
+- **更省电**：弹窗关闭或鱼缸被完全遮住时暂停场景动画；桌面卡片和弹窗都不可见时停止资源采样。
 
 ## 键盘鱼塘 / Keyboard pond
 
@@ -73,6 +82,10 @@ Local-first · No account · Works offline · No third-party dependencies</p>
 | 习惯报告 | 可分享的周报图片 | 桌面鱼缸 |
 | --- | --- | --- |
 | ![报告](screenshots/report.png) | ![周报](screenshots/report-poster.png) | ![桌面鱼缸](screenshots/aquarium.png) |
+
+| 设置与备份 |
+| --- |
+| ![设置](screenshots/settings.png) |
 
 ## 从源码构建 / Build from source
 
@@ -125,6 +138,15 @@ Five sub-views share a today / last 7 days / lifetime range:
 - **Report** — today's summary, 7-day totals, a typing profile (writer / shortcut power user / polisher / navigator / number hunter / all-rounder), chronotype, hand and row preference, key coverage, correction rate and key composition; export a shareable weekly report image.
 
 The desktop aquarium is a small separate panel where the fish swims on your desktop; drag it anywhere and it remembers the spot.
+
+**Settings and backup**
+
+Open Settings with the gear button in the panel header (⌘,):
+
+- **Launch at login** — wait in the menu bar after login without opening a window.
+- **Desktop widgets** — one place for the resource card, desktop aquarium and "above other windows".
+- **Pond data** — export a JSON backup to the Desktop, or restore it on a new Mac. The backup contains only key counts, lifetime experience and unlock dates; restoring merges with existing data and never decreases counters.
+- **Less energy** — pond and aquarium animations pause when hidden, and resource sampling stops while neither the card nor the panel is visible.
 
 **Keyboard tracking and privacy**
 

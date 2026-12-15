@@ -7,7 +7,7 @@ struct CaiyuApp: App {
     var body: some Scene { Settings { EmptyView() } }
 }
 
-final class Delegate: NSObject, NSApplicationDelegate {
+final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let model = Monitor()
     let popup = NSPopover()
     let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -29,6 +29,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
         button?.target = self
         button?.action = #selector(toggle)
         popup.behavior = .transient
+        popup.delegate = self
         popup.contentViewController = NSHostingController(rootView: Dashboard(model: model, page: Binding(get: { self.model.page }, set: { self.model.page = $0 }), pondTab: Binding(get: { self.model.pondTab }, set: { self.model.pondTab = $0 })))
         model.showCard = { [weak self] in self?.updatePanel() }
         model.showAquarium = { [weak self] in self?.updateAquarium() }
@@ -94,6 +95,10 @@ final class Delegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) { model.pond.pause() }
 
+    func popoverDidShow(_ notification: Notification) { model.popoverVisible = true }
+
+    func popoverDidClose(_ notification: Notification) { model.popoverVisible = false }
+
     func applicationDidBecomeActive(_ notification: Notification) { dismissSettings() }
 
     /// 激活菜单栏应用时 SwiftUI 会顺手打开空的 Settings 场景，这里把它关掉。
@@ -151,7 +156,9 @@ final class Delegate: NSObject, NSApplicationDelegate {
             aquarium = window
             if !window.setFrameUsingName("CaiyuAquarium") { placeAquarium() }
             window.setFrameAutosaveName("CaiyuAquarium")
+            NotificationCenter.default.addObserver(self, selector: #selector(updateOcclusion(_:)), name: NSWindow.didChangeOcclusionStateNotification, object: window)
         }
+        if let aquarium { model.aquariumOccluded = !aquarium.occlusionState.contains(.visible) }
         aquarium?.level = model.floating ? .floating : NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
         if let aquarium, !NSScreen.screens.contains(where: { $0.visibleFrame.contains(aquarium.frame) }) { placeAquarium() }
         aquarium?.orderFrontRegardless()
@@ -160,6 +167,11 @@ final class Delegate: NSObject, NSApplicationDelegate {
     @objc func keepVisible() {
         if let panel, !NSScreen.screens.contains(where: { $0.visibleFrame.contains(panel.frame) }) { placeCard() }
         if let aquarium, model.aquarium, !NSScreen.screens.contains(where: { $0.visibleFrame.contains(aquarium.frame) }) { placeAquarium() }
+    }
+
+    @objc func updateOcclusion(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow else { return }
+        model.aquariumOccluded = !window.occlusionState.contains(.visible)
     }
 
     func placeCard() {
