@@ -1,0 +1,326 @@
+import SwiftUI
+
+extension Monitor {
+    var background: Color { Color(hex: light ? 0xF7F9FC : 0x121A32) }
+    var surface: Color { Color(hex: light ? 0xFFFEFA : 0x1A2340) }
+    var ink: Color { Color(hex: light ? 0x192849 : 0xF6F7FF) }
+    var muted: Color { Color(hex: light ? 0x536887 : 0xB1BDDC) }
+    var mint: Color { Color(hex: light ? 0x096F80 : 0x83EDDA) }
+    var apricot: Color { Color(hex: light ? 0xED905E : 0xFFBF8E) }
+    var sky: Color { Color(hex: light ? 0x4164AD : 0x91B6FF) }
+    var coral: Color { Color(hex: light ? 0xC9605F : 0xF0A0A0) }
+    var hairline: Color { muted.opacity(light ? 0.14 : 0.18) }
+
+    var canvas: LinearGradient {
+        LinearGradient(
+            colors: light
+                ? [Color(hex: 0xF6FAFD), Color(hex: 0xECF4FB), Color(hex: 0xF8F4F0)]
+                : [Color(hex: 0x0D1530), Color(hex: 0x141D3E), Color(hex: 0x0F1A36)],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+
+    var accent: LinearGradient {
+        LinearGradient(
+            colors: light ? [Color(hex: 0x0E8CA0), Color(hex: 0x22B39A)] : [Color(hex: 0x83EDDA), Color(hex: 0x62BDD9)],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+}
+
+/// 深海 / 日间通用的柔光背景：渐变底、两团柔光与低对比水纹星光。
+struct CanvasBackdrop: View {
+    @ObservedObject var model: Monitor
+
+    var body: some View {
+        ZStack {
+            model.canvas
+            RadialGradient(
+                colors: [model.mint.opacity(model.light ? 0.20 : 0.17), .clear],
+                center: .topTrailing, startRadius: 8, endRadius: 230
+            )
+            RadialGradient(
+                colors: [model.apricot.opacity(model.light ? 0.17 : 0.11), .clear],
+                center: .bottomLeading, startRadius: 8, endRadius: 220
+            )
+            WaveLines()
+                .stroke(model.mint.opacity(model.light ? 0.16 : 0.13), style: StrokeStyle(lineWidth: 1, lineCap: .round))
+            Image(systemName: "sparkle").font(.system(size: 10)).foregroundColor(model.apricot.opacity(model.light ? 0.38 : 0.30)).offset(x: 152, y: 82)
+            Image(systemName: "sparkle").font(.system(size: 8)).foregroundColor(model.apricot.opacity(model.light ? 0.32 : 0.24)).offset(x: -154, y: -118)
+            Image(systemName: "sparkle").font(.system(size: 6)).foregroundColor(model.mint.opacity(model.light ? 0.30 : 0.24)).offset(x: 118, y: 176)
+        }
+        .clipped()
+        .ignoresSafeArea()
+    }
+}
+
+/// 两条低对比的海浪线，给背景一点层次但不会抢内容。
+struct WaveLines: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        for delta in [CGFloat(0), 18] {
+            let y = rect.height - 30 + delta
+            path.move(to: CGPoint(x: -8, y: y))
+            path.addCurve(
+                to: CGPoint(x: rect.width + 8, y: y - 8),
+                control1: CGPoint(x: rect.width * 0.30, y: y - 26),
+                control2: CGPoint(x: rect.width * 0.70, y: y + 14)
+            )
+        }
+        return path
+    }
+}
+
+/// 自绘开关：薄荷渐变轨道 + 柔和滑块，避免系统开关在不同外观下的灰色描边。
+struct CaiyuSwitch: View {
+    @ObservedObject var model: Monitor
+    let label: String
+    @Binding var isOn: Bool
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        Button {
+            withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) { isOn.toggle() }
+        } label: {            ZStack {
+                Capsule()
+                    .fill(isOn ? AnyShapeStyle(model.accent) : AnyShapeStyle(model.muted.opacity(0.22)))
+                    .overlay(Capsule().stroke(isOn ? model.mint.opacity(0.25) : model.hairline, lineWidth: 1))
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: 18, height: 18)
+                    .shadow(color: .black.opacity(0.18), radius: 2, x: 0, y: 1)
+                    .offset(x: isOn ? 9 : -9)
+            }
+            .frame(width: 42, height: 24)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.45)
+        .accessibilityLabel(label)
+        .accessibilityValue(isOn ? "已开启" : "已关闭")
+    }
+}
+
+extension View {
+    /// 统一的玻璃卡片：柔和渐变、细描边与轻阴影。
+    func caiyuCard(_ model: Monitor, radius: CGFloat = 16, padding: CGFloat = 14, shadow: Bool = true) -> some View {
+        self.padding(padding)
+            .background(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(LinearGradient(
+                        colors: [model.surface.opacity(model.light ? 0.98 : 0.94), model.surface.opacity(model.light ? 0.88 : 0.86)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ))
+            )
+            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).stroke(model.hairline, lineWidth: 1))
+            .shadow(color: .black.opacity(shadow ? (model.light ? 0.06 : 0.22) : 0), radius: 12, x: 0, y: 5)
+    }
+}
+
+struct HeaderIconButton: View {
+    @ObservedObject var model: Monitor
+    let icon: String
+    var active = false
+    let help: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .semibold))
+                .frame(width: 28, height: 28)
+                .foregroundColor(active ? model.mint : model.ink.opacity(0.82))
+                .background(model.surface.opacity(active ? 0.92 : hovering ? 0.86 : 0.62), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(active ? model.mint.opacity(0.45) : hovering ? model.mint.opacity(0.28) : model.hairline, lineWidth: 1))
+        }
+        .buttonStyle(CaiyuPressStyle())
+        .onHover { hovering = $0 }
+        .help(help)
+        .accessibilityLabel(help)
+    }
+}
+
+/// 轻量按压反馈：缩放 + 降低一点透明度。
+struct CaiyuPressStyle: ButtonStyle {
+    var scale: CGFloat = 0.96
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? scale : 1)
+            .opacity(configuration.isPressed ? 0.86 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+/// 带图标的胶囊标签栏，选中项有薄荷色底与柔和描边。
+struct AppTabBar: View {
+    struct Tab: Identifiable {
+        let id: Int
+        let title: String
+        let icon: String
+    }
+
+    static let tabs = [
+        Tab(id: 0, title: "电池", icon: "battery.75"),
+        Tab(id: 1, title: "剪贴板", icon: "doc.on.clipboard"),
+        Tab(id: 2, title: "组件", icon: "square.grid.2x2"),
+        Tab(id: 3, title: "风扇", icon: "fanblades"),
+        Tab(id: 4, title: "温度", icon: "thermometer.medium"),
+        Tab(id: 5, title: "鱼塘", icon: "fish"),
+    ]
+
+    @ObservedObject var model: Monitor
+    @Binding var page: Int
+    @Namespace private var namespace
+    @State private var hovered: Int?
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(Self.tabs) { tab in
+                let selected = page == tab.id
+                Button {
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) { page = tab.id }
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: tab.icon).font(.system(size: 12, weight: .semibold))
+                        Text(tab.title).font(.system(size: 10, weight: .medium))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 40)
+                    .foregroundColor(selected ? model.mint : hovered == tab.id ? model.ink : model.muted)
+                    .background {
+                        if selected {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(model.mint.opacity(model.light ? 0.13 : 0.16))
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(model.mint.opacity(0.24), lineWidth: 1))
+                                .matchedGeometryEffect(id: "activeTab", in: namespace)
+                        } else if hovered == tab.id {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(model.mint.opacity(model.light ? 0.06 : 0.08))
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(CaiyuPressStyle(scale: 0.98))
+                .onHover { inside in
+                    if inside { hovered = tab.id } else if hovered == tab.id { hovered = nil }
+                }
+                .keyboardShortcut(KeyEquivalent(Character(String(tab.id + 1))), modifiers: .command)
+                .accessibilityLabel(tab.title)
+            }
+        }
+        .padding(4)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(model.surface.opacity(model.light ? 0.72 : 0.6)))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(model.hairline, lineWidth: 1))
+    }
+}
+
+struct StatusChip: View {
+    let text: String
+    let icon: String?
+    let color: Color
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if let icon { Image(systemName: icon).font(.system(size: 9, weight: .semibold)) }
+            Text(text).font(.system(size: 10.5, weight: .medium))
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .foregroundColor(color)
+        .background(color.opacity(0.13), in: Capsule())
+    }
+}
+
+/// 自绘分段选择器：与标签栏一致的薄荷选中态和柔和底轨。
+struct CaiyuSegmented<Value: Hashable>: View {
+    @ObservedObject var model: Monitor
+    let options: [(label: String, value: Value)]
+    @Binding var selection: Value
+    var compact = false
+    @Namespace private var namespace
+    @State private var hovered: Int?
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(Array(options.enumerated()), id: \.offset) { index, option in
+                let selected = selection == option.value
+                Button {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) { selection = option.value }
+                } label: {
+                    Text(option.label)
+                        .font(.system(size: compact ? 10.5 : 11.5, weight: selected ? .semibold : .medium))
+                        .foregroundColor(selected ? model.mint : hovered == index ? model.ink : model.muted)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, compact ? 4 : 5)
+                        .background {
+                            if selected {
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(model.mint.opacity(model.light ? 0.13 : 0.16))
+                                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(model.mint.opacity(0.24), lineWidth: 1))
+                                    .matchedGeometryEffect(id: "segment", in: namespace)
+                            } else if hovered == index {
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(model.mint.opacity(model.light ? 0.06 : 0.08))
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(CaiyuPressStyle(scale: 0.98))
+                .onHover { inside in
+                    if inside { hovered = index } else if hovered == index { hovered = nil }
+                }
+                .accessibilityLabel(option.label)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(model.surface.opacity(model.light ? 0.82 : 0.6)))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(model.hairline, lineWidth: 1))
+    }
+}
+
+/// 统一的圆角进度条，替代系统细线进度条。
+struct CaiyuProgress: View {
+    @ObservedObject var model: Monitor
+    let value: Double
+    let total: Double
+    var color: Color?
+    var height: CGFloat = 6
+
+    var body: some View {
+        let fraction = total > 0 ? max(0, min(1, value / total)) : 0
+        let fill: AnyShapeStyle = color.map { AnyShapeStyle($0) } ?? AnyShapeStyle(model.accent)
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule().fill(model.muted.opacity(0.16))
+                Capsule().fill(fill).frame(width: max(fraction > 0 ? height : 0, proxy.size.width * fraction))
+            }
+        }
+        .frame(height: height)
+        .accessibilityElement()
+        .accessibilityLabel("进度")
+        .accessibilityValue("\(Int((fraction * 100).rounded()))%")
+    }
+}
+
+/// 桌面小组件中使用的紧凑净值 / 标签。
+struct WidgetBadge: View {
+    let icon: String
+    let text: String
+    let color: Color
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: icon).font(.system(size: 9, weight: .semibold))
+            Text(text).font(.system(size: 10, weight: .medium)).monospacedDigit()
+        }
+        .foregroundColor(color)
+    }
+}

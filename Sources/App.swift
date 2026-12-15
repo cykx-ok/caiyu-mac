@@ -13,10 +13,13 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     var panel: NSPanel?
     var aquarium: NSPanel?
+    var pondWidgetPanel: NSPanel?
+    var clockWidgetPanel: NSPanel?
     private var pageObserver: AnyCancellable?
+    private var demoOriginalLight: Bool?
 
-    static let pondHeight: CGFloat = 500
-    static let baseHeight: CGFloat = 424
+    static let pondHeight: CGFloat = Dashboard.pondHeight
+    static let baseHeight: CGFloat = Dashboard.baseHeight
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if CommandLine.arguments.contains("--check") {
@@ -25,17 +28,23 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         let button = status.button
         button?.image = NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: "菜鱼小助手")
-        button?.toolTip = "菜鱼小助手 · 剪贴板 / 电池 / 资源 / 风扇 / 温度 / 鱼塘"
+        button?.toolTip = "菜鱼小助手 · 电池 / 剪贴板 / 组件 / 风扇 / 温度 / 鱼塘"
         button?.target = self
         button?.action = #selector(toggle)
+        _ = button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         popup.behavior = .transient
         popup.delegate = self
         popup.contentViewController = NSHostingController(rootView: Dashboard(model: model, page: Binding(get: { self.model.page }, set: { self.model.page = $0 }), pondTab: Binding(get: { self.model.pondTab }, set: { self.model.pondTab = $0 })))
         model.showCard = { [weak self] in self?.updatePanel() }
         model.showAquarium = { [weak self] in self?.updateAquarium() }
+        model.showPondWidget = { [weak self] in self?.updatePondWidget() }
+        model.showClockWidget = { [weak self] in self?.updateClockWidget() }
+        model.resetWidgets = { [weak self] in self?.resetWidgetPositions() }
         model.start()
         updatePanel()
         updateAquarium()
+        updatePondWidget()
+        updateClockWidget()
         if CommandLine.arguments.contains("--demo") {
             model.pond.preview(PondLog.sample())
         } else {
@@ -52,34 +61,59 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(keepVisible), name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
 
-    /// `--demo`：用模拟数据在一个固定位置的独立窗口里循环轮播鱼塘的五个子视图，供录屏；退出应用即结束。
+    /// `--demo`：用模拟数据在固定位置的独立窗口里轮播各个页面、日落切换与鱼塘子视图，供录屏；退出应用即结束。
     private func runDemo() {
-        let savedLight = model.light
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 376, height: 520), styleMask: [.borderless], backing: .buffered, defer: false)
+        demoOriginalLight = model.light
+        panel?.orderOut(nil)
+        aquarium?.orderOut(nil)
+        pondWidgetPanel?.orderOut(nil)
+        clockWidgetPanel?.orderOut(nil)
+        let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let width: CGFloat = 396
+        let x = visible.maxX - width - 28
+        let top = visible.maxY - 24
+        let window = NSWindow(contentRect: NSRect(x: x, y: top - 496, width: width, height: 496), styleMask: [.borderless], backing: .buffered, defer: false)
         window.backgroundColor = .clear
         window.isOpaque = false
         window.level = .floating
         window.collectionBehavior = [.canJoinAllSpaces, .stationary]
         window.contentView = NSHostingView(rootView: Dashboard(model: model, page: Binding(get: { self.model.page }, set: { self.model.page = $0 }), pondTab: Binding(get: { self.model.pondTab }, set: { self.model.pondTab = $0 }))
             .clipShape(RoundedRectangle(cornerRadius: 18)))
-        window.setFrameOrigin(NSPoint(x: 1000, y: 190))
         window.orderFrontRegardless()
         // 左侧再放一个桌面鱼缸，录屏时可以单独裁出小鱼游动。
-        let tank = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 340, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
+        let tank = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 356, height: 206), styleMask: [.borderless], backing: .buffered, defer: false)
         tank.backgroundColor = NSColor(calibratedRed: 18/255, green: 26/255, blue: 50/255, alpha: 1)
         tank.isOpaque = false
         tank.level = .floating
         tank.contentView = NSHostingView(rootView: AquariumView(model: model, pond: model.pond))
-        tank.setFrameOrigin(NSPoint(x: 640, y: 400))
+        tank.setFrameOrigin(NSPoint(x: x - 376, y: top - 330))
         tank.orderFrontRegardless()
-        model.page = 5
+        model.history = [
+            "https://github.com/cykx-ok/caiyu-mac/releases/latest",
+            "菜鱼小助手 v0.4.0：全新柔光界面、四个桌面小组件与自绘控件。",
+            "今天下午三点评审会，记得带上最新截图。",
+        ]
+        model.pinned = ["swiftc -O -parse-as-library Sources/*.swift -o build/Caiyu"]
+        model.fan.preview = FanReading(actual: 1209, minimum: 1199, maximum: 7199, mode: 0, target: 0, count: 1, override: nil)
+        model.fan.refresh()
+
+        let sequence: [(page: Int, tab: Int, light: Bool)] = [
+            (0, 0, true), (1, 0, true), (2, 0, true), (3, 0, true), (4, 0, true),
+            (5, 0, true), (5, 1, true), (5, 2, false), (5, 3, false), (5, 4, false),
+        ]
+        func show(_ shot: (page: Int, tab: Int, light: Bool)) {
+            model.light = shot.light
+            model.page = shot.page
+            model.pondTab = shot.tab
+            let height: CGFloat = shot.page == 5 ? 592 : 496
+            window.setFrame(NSRect(x: x, y: top - height, width: width, height: height), display: true)
+        }
+        show(sequence[0])
         var tick = 0
-        Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] timer in
-            guard let self else { timer.invalidate(); return }
+        Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] timer in
+            guard self != nil else { timer.invalidate(); return }
             tick += 1
-            self.model.pondTab = (self.model.pondTab + 1) % 5
-            if tick % 10 == 5 { self.model.light.toggle() }
-            if tick % 10 == 0 { self.model.light = savedLight }
+            show(sequence[tick % sequence.count])
         }
     }
 
@@ -93,7 +127,10 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
-    func applicationWillTerminate(_ notification: Notification) { model.pond.pause() }
+    func applicationWillTerminate(_ notification: Notification) {
+        model.pond.pause()
+        if let demoOriginalLight { model.light = demoOriginalLight }
+    }
 
     func popoverDidShow(_ notification: Notification) { model.popoverVisible = true }
 
@@ -114,6 +151,14 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     @objc func toggle() {
+        if let event = NSApp.currentEvent, event.type == .rightMouseUp {
+            showStatusMenu()
+            return
+        }
+        togglePopup()
+    }
+
+    private func togglePopup() {
         guard let button = status.button else { return }
         if popup.isShown { popup.performClose(nil); return }
         model.refreshPower()
@@ -123,10 +168,59 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popup.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
     }
 
+    /// 右键菜单：不开面板也能快速开关桌面小组件。
+    private func showStatusMenu() {
+        guard let button = status.button else { return }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.addItem(menuItem("打开菜鱼小助手", #selector(openFromMenu), key: "o"))
+        menu.addItem(menuItem("直达鱼塘", #selector(openPondFromMenu), key: "p"))
+        menu.addItem(.separator())
+        menu.addItem(widgetItem("系统资源卡片", on: model.card, action: #selector(toggleCardFromMenu)))
+        menu.addItem(widgetItem("今日鱼塘", on: model.pondWidget, action: #selector(togglePondWidgetFromMenu)))
+        menu.addItem(widgetItem("桌面鱼缸", on: model.aquarium, action: #selector(toggleAquariumFromMenu)))
+        menu.addItem(widgetItem("桌面时钟", on: model.clockWidget, action: #selector(toggleClockWidgetFromMenu)))
+        menu.addItem(.separator())
+        menu.addItem(widgetItem("置于其他窗口上方", on: model.floating, action: #selector(toggleFloatingFromMenu)))
+        menu.addItem(.separator())
+        menu.addItem(menuItem("退出菜鱼小助手", #selector(quitFromMenu), key: "q"))
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 2), in: button)
+    }
+
+    private func menuItem(_ title: String, _ action: Selector, key: String) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        item.target = self
+        return item
+    }
+
+    private func widgetItem(_ title: String, on: Bool, action: Selector) -> NSMenuItem {
+        let item = menuItem(title, action, key: "")
+        item.state = on ? .on : .off
+        return item
+    }
+
+    @objc private func openFromMenu() { if !popup.isShown { togglePopup() } }
+
+    @objc private func openPondFromMenu() {
+        model.page = 5
+        if !popup.isShown { togglePopup() }
+    }
+
+    @objc private func toggleCardFromMenu() { model.card.toggle() }
+    @objc private func togglePondWidgetFromMenu() { model.pondWidget.toggle() }
+    @objc private func toggleAquariumFromMenu() { model.aquarium.toggle() }
+    @objc private func toggleClockWidgetFromMenu() { model.clockWidget.toggle() }
+    @objc private func toggleFloatingFromMenu() { model.floating.toggle() }
+    @objc private func quitFromMenu() { NSApp.terminate(nil) }
+
+    private func widgetLevel() -> NSWindow.Level {
+        model.floating ? .floating : NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
+    }
+
     func updatePanel() {
         guard model.card else { panel?.orderOut(nil); return }
         if panel == nil {
-            let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 356, height: 176), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 356, height: 192), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             window.backgroundColor = .clear
             window.isOpaque = false
             window.hidesOnDeactivate = false
@@ -134,10 +228,11 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
             window.contentView = NSHostingView(rootView: ResourceCard(model: model))
             panel = window
-            if !window.setFrameUsingName("CaiyuResources") { placeCard() }
+            let restored = window.setFrameUsingName("CaiyuResources")
+            if !restored || abs(window.frame.width - 356) > 1 || abs(window.frame.height - 192) > 1 { placeCard() }
             window.setFrameAutosaveName("CaiyuResources")
         }
-        panel?.level = model.floating ? .floating : NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
+        panel?.level = widgetLevel()
         keepVisible()
         panel?.orderFrontRegardless()
     }
@@ -146,7 +241,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func updateAquarium() {
         guard model.aquarium else { aquarium?.orderOut(nil); return }
         if aquarium == nil {
-            let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 340, height: 200), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 356, height: 206), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             window.backgroundColor = .clear
             window.isOpaque = false
             window.hidesOnDeactivate = false
@@ -154,19 +249,75 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
             window.contentView = NSHostingView(rootView: AquariumView(model: model, pond: model.pond))
             aquarium = window
-            if !window.setFrameUsingName("CaiyuAquarium") { placeAquarium() }
+            let restored = window.setFrameUsingName("CaiyuAquarium")
+            if !restored || abs(window.frame.width - 356) > 1 || abs(window.frame.height - 206) > 1 { placeAquarium() }
             window.setFrameAutosaveName("CaiyuAquarium")
             NotificationCenter.default.addObserver(self, selector: #selector(updateOcclusion(_:)), name: NSWindow.didChangeOcclusionStateNotification, object: window)
         }
         if let aquarium { model.aquariumOccluded = !aquarium.occlusionState.contains(.visible) }
-        aquarium?.level = model.floating ? .floating : NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
+        aquarium?.level = widgetLevel()
         if let aquarium, !NSScreen.screens.contains(where: { $0.visibleFrame.contains(aquarium.frame) }) { placeAquarium() }
         aquarium?.orderFrontRegardless()
+    }
+
+    /// 桌面「今日鱼塘」小组件：等级、今日敲击与 24 小时节奏。
+    func updatePondWidget() {
+        guard model.pondWidget else { pondWidgetPanel?.orderOut(nil); return }
+        if pondWidgetPanel == nil {
+            let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 356, height: 140), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            window.backgroundColor = .clear
+            window.isOpaque = false
+            window.hidesOnDeactivate = false
+            window.isMovableByWindowBackground = true
+            window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+            window.contentView = NSHostingView(rootView: PondWidget(model: model, pond: model.pond))
+            pondWidgetPanel = window
+            let restored = window.setFrameUsingName("CaiyuPondWidget")
+            if !restored || abs(window.frame.width - 356) > 1 || abs(window.frame.height - 140) > 1 { placePondWidget() }
+            window.setFrameAutosaveName("CaiyuPondWidget")
+        }
+        pondWidgetPanel?.level = widgetLevel()
+        if let panel = pondWidgetPanel, !NSScreen.screens.contains(where: { $0.visibleFrame.contains(panel.frame) }) { placePondWidget() }
+        pondWidgetPanel?.orderFrontRegardless()
+    }
+
+    /// 桌面时钟小组件：大号时间、日期问候与今日进度。
+    func updateClockWidget() {
+        guard model.clockWidget else { clockWidgetPanel?.orderOut(nil); return }
+        if clockWidgetPanel == nil {
+            let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 356, height: 124), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            window.backgroundColor = .clear
+            window.isOpaque = false
+            window.hidesOnDeactivate = false
+            window.isMovableByWindowBackground = true
+            window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+            window.contentView = NSHostingView(rootView: ClockWidget(model: model))
+            clockWidgetPanel = window
+            let restored = window.setFrameUsingName("CaiyuClockWidget")
+            if !restored || abs(window.frame.width - 356) > 1 || abs(window.frame.height - 124) > 1 { placeClockWidget() }
+            window.setFrameAutosaveName("CaiyuClockWidget")
+        }
+        clockWidgetPanel?.level = widgetLevel()
+        if let panel = clockWidgetPanel, !NSScreen.screens.contains(where: { $0.visibleFrame.contains(panel.frame) }) { placeClockWidget() }
+        clockWidgetPanel?.orderFrontRegardless()
     }
 
     @objc func keepVisible() {
         if let panel, !NSScreen.screens.contains(where: { $0.visibleFrame.contains(panel.frame) }) { placeCard() }
         if let aquarium, model.aquarium, !NSScreen.screens.contains(where: { $0.visibleFrame.contains(aquarium.frame) }) { placeAquarium() }
+        if let pondWidgetPanel, model.pondWidget, !NSScreen.screens.contains(where: { $0.visibleFrame.contains(pondWidgetPanel.frame) }) { placePondWidget() }
+        if let clockWidgetPanel, model.clockWidget, !NSScreen.screens.contains(where: { $0.visibleFrame.contains(clockWidgetPanel.frame) }) { placeClockWidget() }
+    }
+
+    /// 把四个桌面小组件恢复到屏幕右上角的默认排列。
+    func resetWidgetPositions() {
+        for name in ["CaiyuResources", "CaiyuAquarium", "CaiyuPondWidget", "CaiyuClockWidget"] {
+            UserDefaults.standard.removeObject(forKey: "NSWindow Frame \(name)")
+        }
+        placeCard()
+        placeAquarium()
+        placePondWidget()
+        placeClockWidget()
     }
 
     @objc func updateOcclusion(_ notification: Notification) {
@@ -176,13 +327,26 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func placeCard() {
         if let screen = NSScreen.main?.visibleFrame {
-            panel?.setFrameTopLeftPoint(NSPoint(x: screen.maxX - 380, y: screen.maxY - 24))
+            panel?.setFrameTopLeftPoint(NSPoint(x: screen.maxX - 372, y: screen.maxY - 16))
         }
     }
 
     func placeAquarium() {
         if let screen = NSScreen.main?.visibleFrame {
-            aquarium?.setFrameTopLeftPoint(NSPoint(x: screen.maxX - 364, y: screen.maxY - 236))
+            aquarium?.setFrameTopLeftPoint(NSPoint(x: screen.maxX - 372, y: screen.maxY - 220))
+        }
+    }
+
+    func placePondWidget() {
+        if let screen = NSScreen.main?.visibleFrame {
+            pondWidgetPanel?.setFrameTopLeftPoint(NSPoint(x: screen.maxX - 372, y: screen.maxY - 438))
+        }
+    }
+
+    func placeClockWidget() {
+        if let screen = NSScreen.main?.visibleFrame {
+            let top = max(screen.minY + 132, screen.maxY - 590)
+            clockWidgetPanel?.setFrameTopLeftPoint(NSPoint(x: screen.maxX - 372, y: top))
         }
     }
 }

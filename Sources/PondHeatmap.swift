@@ -52,10 +52,13 @@ struct PondHeatmap: View {
         return VStack(spacing: 7) {
             HStack {
                 Text("键盘布局").font(.caption).foregroundColor(model.muted)
-                Picker("键盘布局", selection: $model.keyboardLayout) {
-                    Text("Mac").tag(0)
-                    Text("Windows").tag(1)
-                }.labelsHidden().pickerStyle(.segmented).frame(width: 130)
+                CaiyuSegmented(
+                    model: model,
+                    options: [("Mac", 0), ("Windows", 1)],
+                    selection: $model.keyboardLayout,
+                    compact: true
+                )
+                .frame(width: 132)
                 Spacer()
                 Text("共 \(day.total) 次").font(.caption).monospacedDigit().foregroundColor(model.muted)
             }
@@ -108,7 +111,7 @@ struct PondHeatmap: View {
                         }
                     }
                 }
-                .padding(10).background(model.surface, in: RoundedRectangle(cornerRadius: 12))
+                .caiyuCard(model, radius: 14, padding: 10, shadow: false)
             }
         }
     }
@@ -213,11 +216,11 @@ struct AchievementList: View {
                     Text(date.map { Self.formatter.string(from: $0) } ?? "\(value) / \(item.goal)")
                         .font(.caption).monospacedDigit().foregroundColor(model.muted)
                 }
-                ProgressView(value: Double(value), total: Double(item.goal)).tint(date == nil ? model.mint : apricot)
+                CaiyuProgress(model: model, value: Double(value), total: Double(item.goal), color: date == nil ? model.mint : apricot, height: 5)
                 Text(item.detail).font(.caption2).foregroundColor(model.muted)
             }
         }
-        .padding(8).background(model.surface, in: RoundedRectangle(cornerRadius: 10))
+        .caiyuCard(model, radius: 12, padding: 8, shadow: false)
         .opacity(date == nil ? 0.85 : 1)
         .accessibilityElement(children: .combine)
     }
@@ -257,8 +260,8 @@ struct SpeciesGrid: View {
                 Text(date == nil ? "？？？" : item.name).font(.system(size: 10)).lineLimit(1).minimumScaleFactor(0.7).foregroundColor(model.ink)
             }
             .frame(maxWidth: .infinity).padding(.vertical, 12)
-            .background(model.surface, in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(selected == item.id ? model.mint : .clear, lineWidth: 1.5))
+            .caiyuCard(model, radius: 12, padding: 0, shadow: false)
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(selected == item.id ? model.mint : .clear, lineWidth: 1.5))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(item.name)，\(date == nil ? "未解锁，" + item.hint : "已解锁")")
@@ -271,11 +274,11 @@ struct SpeciesGrid: View {
             Text(date.map { "\(item.name) · \(Self.formatter.string(from: $0)) 解锁" } ?? "\(item.name) · \(item.hint)")
                 .font(.caption).fontWeight(.semibold)
             if date == nil {
-                ProgressView(value: Double(value), total: Double(item.goal)).tint(model.mint)
+                CaiyuProgress(model: model, value: Double(value), total: Double(item.goal), height: 5)
                 Text("\(value) / \(item.goal)").font(.caption2).monospacedDigit().foregroundColor(model.muted)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(8).background(model.surface, in: RoundedRectangle(cornerRadius: 10))
+        .caiyuCard(model, radius: 12, padding: 8, shadow: false)
     }
 }

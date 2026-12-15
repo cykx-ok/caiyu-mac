@@ -18,26 +18,45 @@ struct PondView: View {
 
     var body: some View {
         VStack(spacing: 9) {
-            HStack(spacing: 8) {
-                Picker("鱼塘视图", selection: $tab) {
-                    Text("鱼塘").tag(0)
-                    Text("热力图").tag(1)
-                    Text("成就").tag(2)
-                    Text("图鉴").tag(3)
-                    Text("报告").tag(4)
-                }.labelsHidden().pickerStyle(.segmented)
-                Button(pond.enabled ? "暂停" : "开启统计") {
+            HStack(spacing: 7) {
+                CaiyuSegmented(
+                    model: model,
+                    options: [("鱼塘", 0), ("热力图", 1), ("成就", 2), ("图鉴", 3), ("报告", 4)],
+                    selection: $tab
+                )
+                Button {
                     if pond.enabled { pond.pause() } else { pond.start() }
-                }.keyboardShortcut("k", modifiers: [.command, .shift])
-                Button { confirm = true } label: { Image(systemName: "trash") }
-                    .accessibilityLabel("清空鱼塘").help("清空统计并重置等级")
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: pond.enabled ? "pause.fill" : "play.fill").font(.system(size: 8.5, weight: .semibold))
+                        Text(pond.enabled ? "暂停" : "开启统计").font(.system(size: 10.5, weight: .medium))
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 5)
+                    .foregroundColor(model.mint)
+                    .background(model.surface.opacity(0.82), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(model.hairline, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut("k", modifiers: [.command, .shift])
+                .help(pond.enabled ? "暂停键盘统计" : "重新开启键盘统计")
+                Button { confirm = true } label: {
+                    Image(systemName: "trash").font(.system(size: 11, weight: .medium))
+                        .foregroundColor(model.coral)
+                        .frame(width: 28, height: 28)
+                        .background(model.surface.opacity(0.82), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(model.hairline, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("清空鱼塘").help("清空统计并重置等级")
             }
             if tab <= 1 {
-                Picker("时间范围", selection: $range) {
-                    Text("今日").tag(0)
-                    Text("近 7 天").tag(1)
-                    Text("累计").tag(2)
-                }.labelsHidden().pickerStyle(.segmented).frame(width: 170)
+                CaiyuSegmented(
+                    model: model,
+                    options: [("今日", 0), ("近 7 天", 1), ("累计", 2)],
+                    selection: $range,
+                    compact: true
+                )
+                .frame(width: 178)
             }
             if pond.needsPermission {
                 Button("请允许「输入监控」，再重新开启统计 ↗") {
@@ -95,7 +114,18 @@ struct PondView: View {
             } else if let leader = ranking.first {
                 Text(leaderReport(leader)).font(.caption).foregroundColor(model.mint).lineLimit(1).minimumScaleFactor(0.8)
             }
-            Toggle("桌面鱼缸 · 让小鱼游到桌面上", isOn: $model.aquarium)
+            HStack(spacing: 8) {
+                Image(systemName: "fish").font(.system(size: 11, weight: .semibold)).foregroundColor(model.mint)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("桌面鱼缸").font(.system(size: 11.5, weight: .medium))
+                    Text("让小鱼游到桌面上，和水草气泡作伴").font(.system(size: 9.5)).foregroundColor(model.muted)
+                }
+                Spacer(minLength: 4)
+                CaiyuSwitch(model: model, label: "桌面鱼缸", isOn: $model.aquarium)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .background(model.surface.opacity(0.72), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(model.hairline, lineWidth: 1))
             Text("只在本机保存键位次数、时段总量与解锁记录，不保存输入内容或顺序。")
                 .font(.caption2).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
         }
@@ -108,7 +138,7 @@ struct PondView: View {
             Text(note).font(.caption2).foregroundColor(model.muted).lineLimit(1).minimumScaleFactor(0.7)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10).background(model.surface, in: RoundedRectangle(cornerRadius: 12))
+        .caiyuCard(model, radius: 14, padding: 10, shadow: false)
         .accessibilityElement(children: .combine)
     }
 
@@ -119,14 +149,14 @@ struct PondView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Lv.\(log.stage + 1)  \(PondLog.titles[log.stage])").font(.headline).lineLimit(1).minimumScaleFactor(0.8)
                 Text("海域 · \(log.zone)\(ecologyNote())").font(.caption).foregroundColor(apricot).lineLimit(1).minimumScaleFactor(0.8)
-                ProgressView(value: log.progress).tint(model.mint)
+                CaiyuProgress(model: model, value: log.progress, total: 1, height: 5)
                 Text(log.next.map { "再敲 \($0 - log.lifetime) 次进化" } ?? "已满级 · 累计 \(log.lifetime) 次")
                     .font(.caption).foregroundColor(model.muted).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
                 Text("今日 \(today) 次 · 连击 \(log.career.streak) 天 · 活跃 \(log.career.activeDays) 天")
                     .font(.caption2).foregroundColor(model.muted).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
             }
         }
-        .padding(10).background(model.surface, in: RoundedRectangle(cornerRadius: 16))
+        .caiyuCard(model, radius: 16, padding: 10)
     }
 
     private func ecologyNote() -> String {
@@ -186,44 +216,51 @@ struct PondView: View {
                     tile("连续打卡", "\(log.career.streak)", "天 · 最长 \(log.career.bestStreak) 天")
                 }
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(style.title).font(.headline)
-                    Text(style.detail).font(.caption).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
+                    Text(style.title).font(.system(size: 14, weight: .semibold, design: .rounded))
+                    Text(style.detail).font(.system(size: 10.5)).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 6) {
                         tag(habits.chronotype)
                         tag(habits.hand)
                         tag("偏爱\(habits.row)")
                         tag("键位覆盖 \(Int(habits.coverage * 100))%")
                     }
-                }.padding(10).background(model.surface, in: RoundedRectangle(cornerRadius: 12))
-                VStack(spacing: 5) {
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .caiyuCard(model, radius: 14, padding: 10, shadow: false)
+                VStack(alignment: .leading, spacing: 7) {
                     ForEach(habits.parts) { part in
-                        HStack(spacing: 6) {
-                            Text(part.name).frame(width: 48, alignment: .leading)
+                        HStack(spacing: 8) {
+                            Text(part.name).font(.system(size: 11.5, weight: .medium)).frame(width: 44, alignment: .leading)
                             GeometryReader { proxy in
                                 ZStack(alignment: .leading) {
                                     Capsule().fill(model.muted.opacity(0.15))
                                     Capsule().fill(Color(hex: model.light ? part.light : part.dark)).frame(width: proxy.size.width * part.share)
                                 }
                             }.frame(height: 8)
-                            Text("\(part.count) · \(Int(part.share * 100))%").font(.caption).monospacedDigit().foregroundColor(model.muted).frame(width: 84, alignment: .trailing)
+                            Text("\(part.count) · \(Int(part.share * 100))%").font(.system(size: 10.5)).monospacedDigit().foregroundColor(model.muted).frame(width: 84, alignment: .trailing)
                         }.accessibilityElement(children: .combine)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .caiyuCard(model, radius: 14, padding: 10, shadow: false)
                 Text("修正率 \(Int(habits.correction))% · 组合键 \(Int(habits.shortcutRate))% · ⇧ 比例 \(Int(habits.shiftRate))%\n成就 \(unlockedA) / \(Achievement.all.count) · 鱼种 \(unlockedS) / \(Species.all.count) · 等级 Lv.\(log.stage + 1) \(PondLog.titles[log.stage])")
-                    .font(.caption).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
-                HStack {
+                    .font(.system(size: 10.5)).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 2)
+                HStack(spacing: 8) {
                     Button("保存周报图片") { saveReport(week: week, today: today) }
                     if let reportURL {
                         ShareLink(item: reportURL) { Label("分享", systemImage: "square.and.arrow.up") }
                     }
+                    Spacer()
                 }
+                .controlSize(.small)
                 if !savedPath.isEmpty {
                     Text("已保存：\(savedPath)").font(.caption).foregroundColor(model.mint).lineLimit(2)
                 }
                 Text("周报只有汇总数字，不含输入内容；图片生成后保存在桌面。")
-                    .font(.caption2).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
+                    .font(.system(size: 10)).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 2)
             }
         }
+        .scrollIndicators(.visible)
     }
 
     private func tag(_ text: String) -> some View {

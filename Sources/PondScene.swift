@@ -263,21 +263,30 @@ struct AquariumView: View {
     var body: some View {
         let today = pond.log.data(for: .today)
         VStack(spacing: 2) {
-            HStack {
-                Text("菜鱼鱼缸").font(.caption).foregroundColor(model.muted)
+            HStack(spacing: 5) {
+                Circle().fill(pond.enabled ? model.mint : model.muted).frame(width: 4, height: 4)
+                Text("菜鱼鱼缸").font(.system(size: 10.5, weight: .medium)).foregroundColor(model.muted)
                 Spacer()
-                Text("Lv.\(pond.log.stage + 1) \(PondLog.titles[pond.log.stage])").font(.caption).foregroundColor(model.mint).lineLimit(1)
+                Text("Lv.\(pond.log.stage + 1) · \(PondLog.titles[pond.log.stage])").font(.system(size: 10.5, weight: .semibold)).foregroundColor(model.mint).lineLimit(1)
             }
             PondScene(light: model.light, stage: pond.log.stage, companions: companions, paused: model.aquariumOccluded)
             HStack {
                 Text("今日 \(today.total) 次").monospacedDigit()
                 Spacer()
                 Text("\(pond.log.zone) · \(pond.enabled ? "统计中" : "已暂停")")
-            }.font(.caption2).foregroundColor(model.muted)
+            }.font(.system(size: 10)).foregroundColor(model.muted)
         }
-        .padding(14).frame(width: 340, height: 200)
-        .background(model.background.opacity(0.94), in: RoundedRectangle(cornerRadius: 22))
-        .overlay(RoundedRectangle(cornerRadius: 22).stroke(model.muted.opacity(0.22)))
+        .padding(14).frame(width: 356, height: 206)
+        .background {
+            ZStack {
+                LinearGradient(colors: [model.surface.opacity(0.97), model.background.opacity(0.96)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                RadialGradient(colors: [model.sky.opacity(model.light ? 0.15 : 0.18), .clear], center: .top, startRadius: 8, endRadius: 190)
+                RadialGradient(colors: [model.mint.opacity(model.light ? 0.12 : 0.15), .clear], center: .bottomLeading, startRadius: 8, endRadius: 170)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(model.hairline, lineWidth: 1))
+        .shadow(color: .black.opacity(model.light ? 0.08 : 0.28), radius: 14, x: 0, y: 6)
         .foregroundColor(model.ink)
         .environment(\.colorScheme, model.light ? .light : .dark)
         .allowsHitTesting(false)

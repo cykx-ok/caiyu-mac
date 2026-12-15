@@ -1,0 +1,185 @@
+import AppKit
+import ImageIO
+import UniformTypeIdentifiers
+
+/// 用 `--check` 渲染的截图合成一张界面轮播 GIF（无需录屏权限）。
+/// 用法：swiftc -O tools/slideshow.swift -o build/slideshow && ./build/slideshow build screenshots/demo.gif
+
+struct Slide {
+    let file: String
+    let caption: String
+    let width: CGFloat
+}
+
+let root = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "build"
+let output = CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : "screenshots/demo.gif"
+let slides: [Slide] = [
+    Slide(file: "day-0.png", caption: "电池 · 健康度与养护建议", width: 520),
+    Slide(file: "day-clipboard.png", caption: "剪贴板 · 置顶、搜索与一键复制", width: 520),
+    Slide(file: "day-2.png", caption: "组件 · 四个桌面小组件", width: 520),
+    Slide(file: "day-widget-resource.png", caption: "系统资源卡片", width: 468),
+    Slide(file: "day-widget-pond.png", caption: "今日鱼塘 · 进度与 24 小时节奏", width: 468),
+    Slide(file: "day-widget-clock.png", caption: "桌面时钟 · 问候与今日进度", width: 468),
+    Slide(file: "day-aquarium.png", caption: "桌面鱼缸 · 会游动的小鱼", width: 468),
+    Slide(file: "day-3.png", caption: "风扇 · 预设与临时加速", width: 520),
+    Slide(file: "day-4.png", caption: "温度 · 机内传感器", width: 520),
+    Slide(file: "night-6.png", caption: "鱼塘 · 深海主题", width: 520),
+    Slide(file: "day-7.png", caption: "热力图 · Mac / Windows 键盘布局", width: 520),
+    Slide(file: "day-9.png", caption: "图鉴 · 14 种鱼", width: 520),
+]
+
+let width = 640
+let height = 960
+let rgb = CGColorSpaceCreateDeviceRGB()
+let canvasRect = CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height))
+
+func makeRep() -> NSBitmapImageRep {
+    NSBitmapImageRep(
+        bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
+        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+        colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+    )!
+}
+
+func render(_ slide: Slide) -> CGImage? {
+    let url = URL(fileURLWithPath: "\(root)/\(slide.file)")
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+          let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+        fputs("missing \(slide.file)\n", stderr)
+        return nil
+    }
+    let rep = makeRep()
+    rep.size = NSSize(width: width, height: height)
+    NSGraphicsContext.saveGraphicsState()
+    guard let graphics = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+    NSGraphicsContext.current = graphics
+    let ctx = graphics.cgContext
+
+    let background = NSGradient(colors: [
+        NSColor(calibratedRed: 0.075, green: 0.13, blue: 0.25, alpha: 1),
+        NSColor(calibratedRed: 0.028, green: 0.05, blue: 0.115, alpha: 1),
+    ])!
+    background.draw(in: NSBezierPath(rect: canvasRect), angle: 90)
+
+    let mintGlow = CGGradient(colorsSpace: rgb, colors: [
+        NSColor(calibratedRed: 0.36, green: 0.82, blue: 0.74, alpha: 0.14).cgColor,
+        NSColor.clear.cgColor,
+    ] as CFArray, locations: [0, 1])!
+    ctx.drawRadialGradient(mintGlow, startCenter: CGPoint(x: 560, y: 860), startRadius: 6, endCenter: CGPoint(x: 560, y: 860), endRadius: 300, options: [])
+    let warmGlow = CGGradient(colorsSpace: rgb, colors: [
+        NSColor(calibratedRed: 0.95, green: 0.63, blue: 0.45, alpha: 0.10).cgColor,
+        NSColor.clear.cgColor,
+    ] as CFArray, locations: [0, 1])!
+    ctx.drawRadialGradient(warmGlow, startCenter: CGPoint(x: 70, y: 110), startRadius: 6, endCenter: CGPoint(x: 70, y: 110), endRadius: 280, options: [])
+
+    var rawW = slide.width
+    var rawH = rawW * CGFloat(image.height) / CGFloat(image.width)
+    let maxH: CGFloat = 780
+    if rawH > maxH {
+        rawH = maxH
+        rawW = rawH * CGFloat(image.width) / CGFloat(image.height)
+    }
+    let cardRect = CGRect(x: (CGFloat(width) - rawW) / 2, y: (CGFloat(height) - rawH) / 2 + 16, width: rawW, height: rawH)
+    let shape = CGPath(roundedRect: cardRect, cornerWidth: 24, cornerHeight: 24, transform: nil)
+
+    ctx.saveGState()
+    ctx.setShadow(offset: CGSize(width: 0, height: -12), blur: 34, color: NSColor.black.withAlphaComponent(0.5).cgColor)
+    ctx.addPath(shape)
+    ctx.setFillColor(NSColor.black.cgColor)
+    ctx.fillPath()
+    ctx.restoreGState()
+
+    ctx.saveGState()
+    ctx.addPath(shape)
+    ctx.clip()
+    let nsImage = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+    nsImage.draw(in: cardRect, from: .zero, operation: .sourceOver, fraction: 1)
+    ctx.restoreGState()
+
+    ctx.saveGState()
+    ctx.addPath(shape)
+    ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.14).cgColor)
+    ctx.setLineWidth(1.5)
+    ctx.strokePath()
+    ctx.restoreGState()
+
+    let center = NSMutableParagraphStyle()
+    center.alignment = .center
+    let caption = slide.caption as NSString
+    let captionAttrs: [NSAttributedString.Key: Any] = [
+        .font: NSFont.systemFont(ofSize: 19, weight: .semibold),
+        .foregroundColor: NSColor(calibratedWhite: 0.95, alpha: 0.95),
+        .paragraphStyle: center,
+    ]
+    let captionSize = caption.size(withAttributes: captionAttrs)
+    caption.draw(at: NSPoint(x: (CGFloat(width) - captionSize.width) / 2, y: 42), withAttributes: captionAttrs)
+
+    let brand = "菜鱼小助手 · Caiyu Assistant" as NSString
+    let brandAttrs: [NSAttributedString.Key: Any] = [
+        .font: NSFont.systemFont(ofSize: 11, weight: .medium),
+        .foregroundColor: NSColor(calibratedWhite: 0.82, alpha: 0.58),
+        .paragraphStyle: center,
+    ]
+    let brandSize = brand.size(withAttributes: brandAttrs)
+    brand.draw(at: NSPoint(x: (CGFloat(width) - brandSize.width) / 2, y: CGFloat(height) - 34), withAttributes: brandAttrs)
+
+    NSGraphicsContext.restoreGraphicsState()
+    return rep.cgImage
+}
+
+func blend(_ a: CGImage, _ b: CGImage, _ alpha: CGFloat) -> CGImage? {
+    let rep = makeRep()
+    rep.size = NSSize(width: width, height: height)
+    NSGraphicsContext.saveGraphicsState()
+    guard let graphics = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+    NSGraphicsContext.current = graphics
+    let ctx = graphics.cgContext
+    ctx.draw(a, in: canvasRect)
+    ctx.setAlpha(alpha)
+    ctx.draw(b, in: canvasRect)
+    ctx.setAlpha(1)
+    NSGraphicsContext.restoreGraphicsState()
+    return rep.cgImage
+}
+
+let frames = slides.compactMap(render)
+guard !frames.isEmpty else {
+    fputs("no frames rendered\n", stderr)
+    exit(1)
+}
+let outURL = URL(fileURLWithPath: output)
+try? FileManager.default.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+guard let destination = CGImageDestinationCreateWithURL(outURL as CFURL, UTType.gif.identifier as CFString, frames.count * 5, nil) else {
+    fputs("cannot create gif destination\n", stderr)
+    exit(1)
+}
+CGImageDestinationSetProperties(destination, [
+    kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]
+] as CFDictionary)
+
+func add(_ image: CGImage, delay: Double) {
+    CGImageDestinationAddImage(destination, image, [
+        kCGImagePropertyGIFDictionary: [
+            kCGImagePropertyGIFDelayTime: delay,
+            kCGImagePropertyGIFUnclampedDelayTime: delay,
+        ]
+    ] as CFDictionary)
+}
+
+let hold = 1.8
+let fadeSteps = 3
+let fadeDelay = 0.08
+for (index, frame) in frames.enumerated() {
+    add(frame, delay: hold)
+    let next = frames[(index + 1) % frames.count]
+    for step in 1...fadeSteps {
+        if let mixed = blend(frame, next, CGFloat(step) / CGFloat(fadeSteps + 1)) {
+            add(mixed, delay: fadeDelay)
+        }
+    }
+}
+guard CGImageDestinationFinalize(destination) else {
+    fputs("failed to finalize gif\n", stderr)
+    exit(1)
+}
+print("wrote \(output) with \(frames.count) slides")

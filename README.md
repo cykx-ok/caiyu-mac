@@ -1,7 +1,7 @@
 <p align="center"><img src="screenshots/icon.png" width="96" alt="菜鱼小助手图标 / Caiyu Assistant icon"></p>
 <h1 align="center">菜鱼小助手 · Caiyu Assistant</h1>
-<p align="center">住在 macOS 菜单栏里的本地小工具：电池、剪贴板、桌面卡片、风扇、温度，还有一条靠敲键盘长大的鱼。<br>
-A local-first menu bar toolkit for macOS — battery, clipboard, desktop card, fan, temperature, and a fish that grows as you type.</p>
+<p align="center">住在 macOS 菜单栏里的本地小工具：电池、剪贴板、四个桌面小组件、风扇、温度，还有一条靠敲键盘长大的鱼。<br>
+A local-first menu bar toolkit for macOS — battery, clipboard, four desktop widgets, fan, temperature, and a fish that grows as you type.</p>
 <p align="center">
   <img src="https://img.shields.io/badge/macOS-13%2B-5b5bd6?style=flat-square" alt="macOS 13+">
   <img src="https://img.shields.io/badge/SwiftUI-Swift%205.9-5b5bd6?style=flat-square" alt="SwiftUI">
@@ -12,42 +12,53 @@ A local-first menu bar toolkit for macOS — battery, clipboard, desktop card, f
 <p align="center">本地存储 · 无需注册 · 离线可用 · 无第三方依赖<br>
 Local-first · No account · Works offline · No third-party dependencies</p>
 
-[下载安装](#下载安装--download) · [键盘鱼塘](#键盘鱼塘--keyboard-pond) · [界面截图](#界面截图--screenshots) · [从源码构建](#从源码构建--build-from-source) · [隐私说明](#隐私说明--privacy) · [English](#english)
+[下载安装](#下载安装--download) · [桌面小组件](#桌面小组件--desktop-widgets) · [键盘鱼塘](#键盘鱼塘--keyboard-pond) · [界面截图](#界面截图--screenshots) · [从源码构建](#从源码构建--build-from-source) · [隐私说明](#隐私说明--privacy) · [English](#english)
 
-![菜鱼小助手演示：鱼塘五个子视图轮播，从日间切到深海主题；热力图、成就、图鉴和键盘习惯报告](screenshots/demo.gif)
+![菜鱼小助手 v0.4 界面预览：电池、剪贴板、四个桌面小组件、风扇、温度与鱼塘](screenshots/demo.gif)
 
-> 演示使用模拟数据录制。安装包见下方下载。
-> The demo was recorded with sample data. See the download table below.
+> v0.4.0 全新柔光界面、四个桌面小组件、自绘开关 / 滑杆 / 分段控件与剪贴板置顶。演示由 `--check` 渲染的真实界面截图合成；安装包见下方下载。
+> v0.4.0 brings a softer design system, four desktop widgets, custom controls and clipboard pinning. The preview is assembled from real `--check` renders; see the download table below.
 
 ## 下载安装 / Download
 
 | 平台 | 文件 | 系统要求 |
 | --- | --- | --- |
-| macOS | [CaiyuAssistant-0.3.0.dmg](https://github.com/cykx-ok/caiyu-mac/releases/latest)（或 `.zip`） | macOS 13+，Apple Silicon / Intel |
+| macOS | [CaiyuAssistant-0.4.0.dmg](https://github.com/cykx-ok/caiyu-mac/releases/latest)（或 `.zip`） | macOS 13+，Apple Silicon / Intel |
 
-打开 dmg，把「菜鱼小助手」拖到 Applications，双击启动。它是菜单栏应用，没有 Dock 图标：点菜单栏上的剪贴板图标打开面板，⌘Q 退出。首次启动如提示「未验证的开发者」，右键 → 打开。
+打开 dmg，把「菜鱼小助手」拖到 Applications，双击启动。它是菜单栏应用，没有 Dock 图标：左键点菜单栏上的剪贴板图标打开面板，右键打开快捷菜单（开关桌面小组件、直达鱼塘、退出），⌘Q 退出。首次启动如提示「未验证的开发者」，右键 → 打开。
 
-首次使用建议：到「鱼塘」页点「开启统计」，允许「输入监控」，之后每次启动会自动续上统计；剪贴板历史和桌面鱼缸默认开启，可随时在面板里关掉。面板右上角的齿轮（⌘,）可以打开设置。
+首次使用建议：到「鱼塘」页点「开启统计」，允许「输入监控」，之后每次启动会自动续上统计；四个桌面小组件与剪贴板记录默认开启，可在「组件」页和设置里随时调整。面板右上角的齿轮（⌘,）可以打开设置，太阳 / 月亮按钮一键切换日间 / 深海主题。
+
+## 桌面小组件 / Desktop widgets
+
+四个独立的小面板默认开启，像桌面小卡片一样停在屏幕右侧，可自由拖动并自动记住位置；在「组件」页或菜单栏右键菜单可以逐项开关、切换「置于其他窗口上方」、一键「重置位置」。
+
+| 小组件 | 内容 |
+| --- | --- |
+| 系统资源卡片 | CPU / 内存 / 磁盘三环仪表，网络上下行速率与电量；CPU 或内存吃紧时状态会变成「负载偏高 / 内存吃紧」 |
+| 今日鱼塘 | 等级进度环、今日敲击、连击天数、领游键与 24 小时节奏柱状图 |
+| 桌面时钟 | 大号时间、日期、按时段变化的问候语与今日进度环，每 30 秒刷新 |
+| 桌面鱼缸 | 会游动的小鱼、水草、气泡、海星与月亮，跟随主题与鱼塘等级变化 |
 
 ## 六个页面 / Six pages
 
 | 页面 | 做什么 | 默认 |
 | --- | --- | --- |
-| 电池 | 电量、功率充放方向、循环次数、健康度，正在充电或放电时给出简短判断 | 开 |
-| 剪贴板 | 只记录新复制的文本，按时间倒序，点击回填并复制，可搜索、置顶、删除；密码管理器与敏感类型自动跳过 | 记录开启 |
-| 桌面 | 一张贴在桌面的资源卡片（CPU、内存、磁盘、网络），可拖动、记住位置，可选置顶 | 卡片开启，置顶关闭 |
-| 风扇 | 读取风扇转速，实验性的手动转速（需要管理员权限，可随时恢复系统自动） | 系统自动 |
-| 温度 | CPU、电池、GPU、闪存等温度传感器，按分钟刷新 | 开 |
+| 电池 | 电量环形仪表、充放状态、健康度、循环次数、5 档充电上限（80–100%），并根据状态给出养护建议 | 开 |
+| 剪贴板 | 只记录新复制的文本，按时间倒序，点击回填并复制，可搜索、回车复制第一条、置顶、删除；密码管理器与敏感类型自动跳过 | 记录开启 |
+| 组件 | 统一开关系统资源卡片、今日鱼塘、桌面鱼缸、桌面时钟，控制置顶与重置位置 | 四个组件开启，置顶关闭 |
+| 风扇 | 实时转速与透明状态标签，安静 / 均衡 / 强劲 / 最高四个预设，自绘转速滑杆与 5 分钟临时加速，可随时恢复系统自动 | 系统自动 |
+| 温度 | 键盘温度（若机型有独立传感器）与 CPU / GPU / 电池 / 闪存温度，每 2 秒刷新，给出散热建议 | 开 |
 | 鱼塘 | 键盘统计与成长：热力图、成就、图鉴、习惯报告、桌面鱼缸 | 统计需授权一次，之后自动 |
 
 ## 设置与备份 / Settings & backup
 
 点面板右上角的齿轮（或按 ⌘,）打开设置：
 
-- **开机自动启动**：登录后在菜单栏待命，不打开窗口。
-- **桌面组件**：集中开关桌面卡片、桌面鱼缸和「置于其他窗口上方」。
+- **通用**：开机自动启动、界面主题（日间 / 深海），登录后在菜单栏待命不打开窗口。
+- **桌面小组件**：集中开关系统资源卡片、今日鱼塘、桌面鱼缸、桌面时钟；置顶、位置重置和拖动提示在「组件」页。
 - **鱼塘数据**：导出 JSON 备份到桌面，或在换机 / 重装后恢复。备份只含键位计数、累计经验、解锁记录，不含输入内容；恢复时与现有记录合并，只增不减。
-- **更省电**：弹窗关闭或鱼缸被完全遮住时暂停场景动画；桌面卡片和弹窗都不可见时停止资源采样。
+- **更省电**：弹窗关闭、鱼缸被完全遮住时暂停场景动画；桌面卡片和弹窗都不可见时停止资源采样；桌面时钟每 30 秒才刷新一次。
 
 ## 键盘鱼塘 / Keyboard pond
 
@@ -67,6 +78,18 @@ Local-first · No account · Works offline · No third-party dependencies</p>
 
 ## 界面截图 / Screenshots
 
+| 系统资源卡片 | 今日鱼塘 | 桌面时钟 |
+| --- | --- | --- |
+| ![系统资源卡片](screenshots/widget-resource.png) | ![今日鱼塘](screenshots/widget-pond.png) | ![桌面时钟](screenshots/widget-clock.png) |
+
+| 桌面鱼缸 | 电池 | 剪贴板 |
+| --- | --- | --- |
+| ![桌面鱼缸](screenshots/aquarium.png) | ![电池](screenshots/battery.png) | ![剪贴板](screenshots/clipboard.png) |
+
+| 组件中心 | 风扇 | 温度 |
+| --- | --- | --- |
+| ![组件中心](screenshots/widgets.png) | ![风扇](screenshots/fan.png) | ![温度](screenshots/temperature.png) |
+
 | 鱼塘（日间） | 鱼塘（深海） |
 | --- | --- |
 | ![鱼塘日间](screenshots/pond-day.png) | ![鱼塘深海](screenshots/pond-night.png) |
@@ -79,9 +102,9 @@ Local-first · No account · Works offline · No third-party dependencies</p>
 | --- | --- |
 | ![成就](screenshots/achievements.png) | ![图鉴](screenshots/species.png) |
 
-| 习惯报告 | 可分享的周报图片 | 桌面鱼缸 |
-| --- | --- | --- |
-| ![报告](screenshots/report.png) | ![周报](screenshots/report-poster.png) | ![桌面鱼缸](screenshots/aquarium.png) |
+| 习惯报告 | 可分享的周报图片 |
+| --- | --- |
+| ![报告](screenshots/report.png) | ![周报](screenshots/report-poster.png) |
 
 | 设置与备份 |
 | --- |
@@ -97,18 +120,25 @@ open build/菜鱼小助手.app      # 启动；--args --open-window 可直接打
 ./build/菜鱼小助手.app/Contents/MacOS/Caiyu --check   # 自检：数据模型断言 + 双主题截图到 build/
 ```
 
-`--demo` 会用模拟数据在一个独立窗口里轮播鱼塘的五个子视图，供录屏；`tools/makegif.swift` 把录屏转成 GIF：
+`--check` 会渲染日间 / 深海两套完整页面、四个桌面小组件、设置页与可分享周报图；`tools/slideshow.swift` 用这些真实截图合成 README 的轮播 GIF：
+
+```bash
+swiftc -O tools/slideshow.swift -o build/slideshow
+./build/slideshow build screenshots/demo.gif
+```
+
+`--demo` 会用模拟数据在独立窗口里轮播六个页面与鱼塘子视图，供实时录屏；`tools/makegif.swift` 可以把录屏转成 GIF：
 
 ```bash
 swiftc -O tools/makegif.swift -o build/makegif
-screencapture -v -V 19 demo.mov
-./build/makegif demo.mov screenshots/demo.gif 7 640 <x> <y> <w> <h>
+screencapture -v -V 21 demo.mov
+./build/makegif demo.mov out.gif 7 640 <x> <y> <w> <h>
 ```
 
 ## 隐私说明 / Privacy
 
 - 不联网，不上传，不注册。
-- 剪贴板：只在你开启「记录新复制的文本」后读取新复制的内容，最多 50 条，仅存内存，退出即清除；带密码管理器标记或系统敏感类型的内容会跳过。
+- 剪贴板：只在你开启「记录新复制的文本」后读取新复制的内容，最多 50 条，置顶与历史仅存内存，退出即清除；带密码管理器标记或系统敏感类型的内容会跳过。
 - 键盘鱼塘：只记录键位次数、每小时总数、累计经验、活跃天数与解锁时间；不记录字符、输入顺序、逐次时间戳或应用名称。每日明细保留 7 个自然日，累计计数长期保留在本机偏好设置。系统安全输入（如密码框）期间自动跳过。
 - 风扇与温度：只读取传感器；手动风扇需要管理员权限，可随时恢复系统自动。
 
@@ -116,13 +146,22 @@ screencapture -v -V 19 demo.mov
 
 Caiyu Assistant is a native macOS menu bar app written in SwiftUI with no third-party dependencies. Everything stays on your Mac: no network, no account, no analytics.
 
+**Desktop widgets**
+
+Four separate panels are enabled by default and stack along the right edge of your desktop. Drag them anywhere — the position is remembered. The Widgets page or the menu bar right-click menu can toggle each widget, switch "above other windows", or reset all positions.
+
+- **System resource card** — CPU / memory / disk rings, live network throughput and battery, with a "load high / memory tight" status when needed.
+- **Today's pond** — level progress ring, today's presses, streak, leading key and a 24-hour rhythm chart.
+- **Desktop clock** — large time, date, time-of-day greeting and a day-progress ring, refreshed every 30 seconds.
+- **Desktop aquarium** — animated fish, seaweed, bubbles, starfish and moon, following the theme and pond level.
+
 **Pages**
 
-- **Battery** — charge, power direction, cycles and health, with a one-line reading of whether the Mac is charging or draining.
-- **Clipboard** — records newly copied text (on by default), newest first, click to copy back, search, pin or delete; password-manager and sensitive pasteboard types are skipped. History lives in memory and is cleared on quit.
-- **Desktop** — a floating resource card (CPU, memory, disk, network) that can be dragged and remembers its position; optional "above other windows".
-- **Fan** — fan RPM and an experimental manual speed (admin required, system auto can be restored any time).
-- **Temperature** — CPU, battery, GPU and flash temperature sensors, refreshed every minute.
+- **Battery** — charge ring, power state, health, cycles, five charge limits (80–100%) and a contextual care tip.
+- **Clipboard** — records newly copied text (on by default), newest first, click to copy back, search, press return to copy the first match, pin or delete; password-manager and sensitive pasteboard types are skipped. History and pinned items live in memory and are cleared on quit.
+- **Widgets** — toggle the resource card, today's pond, desktop aquarium and desktop clock; control always-on-top and reset widget positions.
+- **Fan** — live RPM with a mode chip, Quiet / Balanced / Strong / Max presets, a custom speed slider, a 5-minute temporary boost and one-click restore to system auto.
+- **Temperature** — keyboard sensor (if available) plus CPU, GPU, battery and flash temperatures, refreshed every 2 seconds, with a cooling suggestion.
 - **Keyboard pond** — a typing tracker that turns keystrokes into fish food.
 
 **Keyboard pond**
@@ -143,10 +182,10 @@ The desktop aquarium is a small separate panel where the fish swims on your desk
 
 Open Settings with the gear button in the panel header (⌘,):
 
-- **Launch at login** — wait in the menu bar after login without opening a window.
-- **Desktop widgets** — one place for the resource card, desktop aquarium and "above other windows".
+- **General** — launch at login and the interface theme (Day / Deep Sea).
+- **Desktop widgets** — one place to toggle the resource card, today's pond, desktop aquarium and desktop clock; always-on-top, reset and drag tips live on the Widgets page.
 - **Pond data** — export a JSON backup to the Desktop, or restore it on a new Mac. The backup contains only key counts, lifetime experience and unlock dates; restoring merges with existing data and never decreases counters.
-- **Less energy** — pond and aquarium animations pause when hidden, and resource sampling stops while neither the card nor the panel is visible.
+- **Less energy** — pond and aquarium animations pause when hidden; resource sampling stops while neither the card nor the panel is visible; the clock widget only refreshes every 30 seconds.
 
 **Keyboard tracking and privacy**
 

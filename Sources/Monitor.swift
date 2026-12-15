@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import Darwin
 import ServiceManagement
 
 struct Power {
@@ -34,11 +35,43 @@ struct Usage {
     var cpu: Int?
     var memory: Int?
     var disk: Int?
-    var previous: (UInt32,UInt32,UInt32,UInt32)?
+    var networkDown: Double = 0
+    var networkUp: Double = 0
+    var previous: (UInt32, UInt32, UInt32, UInt32)?
+    var previousNetwork: (Double, UInt64, UInt64)?
 
     static func percent(_ used: Double, _ total: Double) -> Int? {
         guard total > 0 else { return nil }
         return Int((min(1, max(0, used / total)) * 100).rounded())
+    }
+
+    static func rate(_ value: Double) -> String {
+        guard value.isFinite, value >= 1 else { return "0 B/s" }
+        if value < 1024 { return String(format: "%.0f B/s", value) }
+        if value < 1048576 { return String(format: value < 10240 ? "%.1f KB/s" : "%.0f KB/s", value / 1024) }
+        return String(format: "%.1f MB/s", value / 1048576)
+    }
+
+    static func networkBytes() -> (down: UInt64, up: UInt64) {
+        var addresses: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&addresses) == 0, let first = addresses else { return (0, 0) }
+        defer { freeifaddrs(addresses) }
+        var down: UInt64 = 0
+        var up: UInt64 = 0
+        var cursor: UnsafeMutablePointer<ifaddrs>? = first
+        while let interface = cursor {
+            cursor = interface.pointee.ifa_next
+            let flags = Int32(interface.pointee.ifa_flags)
+            guard flags & IFF_UP != 0, flags & IFF_LOOPBACK == 0 else { continue }
+            let name = String(cString: interface.pointee.ifa_name)
+            guard name.hasPrefix("en") || name.hasPrefix("pdp_ip") else { continue }
+            guard let address = interface.pointee.ifa_addr, address.pointee.sa_family == UInt8(AF_LINK),
+                  let data = interface.pointee.ifa_data else { continue }
+            let stats = data.assumingMemoryBound(to: if_data.self).pointee
+            down &+= UInt64(stats.ifi_ibytes)
+            up &+= UInt64(stats.ifi_obytes)
+        }
+        return (down, up)
     }
 
     mutating func sample() {
@@ -74,6 +107,14 @@ struct Usage {
            let total = volume.volumeTotalCapacity, let free = volume.volumeAvailableCapacity {
             disk = Self.percent(Double(total - free), Double(total))
         }
+        let now = Date().timeIntervalSinceReferenceDate
+        let totals = Self.networkBytes()
+        if let previousNetwork {
+            let elapsed = max(0.1, now - previousNetwork.0)
+            networkDown = totals.down >= previousNetwork.1 ? Double(totals.down - previousNetwork.1) / elapsed : 0
+            networkUp = totals.up >= previousNetwork.2 ? Double(totals.up - previousNetwork.2) / elapsed : 0
+        }
+        previousNetwork = (now, totals.down, totals.up)
     }
 }
 
@@ -84,11 +125,14 @@ final class Monitor: ObservableObject {
     @Published var power = Power()
     @Published var usage = Usage()
     @Published var history: [String] = []
+    @Published var pinned: [String] = []
     @Published var message = ""
     @Published var applying = false
     @Published var light = UserDefaults.standard.bool(forKey: "day") { didSet { UserDefaults.standard.set(light, forKey: "day") } }
     @Published var card = UserDefaults.standard.object(forKey: "card") as? Bool ?? true { didSet { UserDefaults.standard.set(card, forKey: "card"); showCard?(); syncUsageTimer() } }
-    @Published var floating = UserDefaults.standard.bool(forKey: "float") { didSet { UserDefaults.standard.set(floating, forKey: "float"); showCard?(); showAquarium?() } }
+    @Published var pondWidget = UserDefaults.standard.object(forKey: "pondWidget") as? Bool ?? true { didSet { UserDefaults.standard.set(pondWidget, forKey: "pondWidget"); showPondWidget?() } }
+    @Published var clockWidget = UserDefaults.standard.object(forKey: "clockWidget") as? Bool ?? true { didSet { UserDefaults.standard.set(clockWidget, forKey: "clockWidget"); showClockWidget?() } }
+    @Published var floating = UserDefaults.standard.bool(forKey: "float") { didSet { UserDefaults.standard.set(floating, forKey: "float"); showCard?(); showAquarium?(); showPondWidget?(); showClockWidget?() } }
     @Published var aquarium = UserDefaults.standard.object(forKey: "aquarium") as? Bool ?? true { didSet { UserDefaults.standard.set(aquarium, forKey: "aquarium"); showAquarium?() } }
     /// 0 = Mac 键盘，1 = Windows 键盘；只影响热力图的底行和修饰键名称。
     @Published var keyboardLayout = Pond.windowsKeyboard ? 1 : 0 { didSet { Pond.windowsKeyboard = keyboardLayout == 1 } }
@@ -110,6 +154,9 @@ final class Monitor: ObservableObject {
     }
     var showCard: (() -> Void)?
     var showAquarium: (() -> Void)?
+    var showPondWidget: (() -> Void)?
+    var showClockWidget: (() -> Void)?
+    var resetWidgets: (() -> Void)?
 
     func refreshLaunchAtLogin() { launchAtLogin = SMAppService.mainApp.status == .enabled }
 
@@ -122,6 +169,7 @@ final class Monitor: ObservableObject {
         }
         launchAtLogin = SMAppService.mainApp.status == .enabled
     }
+
     private var lastChange = -1
     private var clipboardTimer: Timer?
     private var usageTimer: Timer?
@@ -171,5 +219,27 @@ final class Monitor: ObservableObject {
         board.setString(text, forType: .string)
         lastChange = board.changeCount
         NSApp.hide(nil)
+    }
+
+    func togglePin(_ text: String) {
+        if let index = pinned.firstIndex(of: text) {
+            pinned.remove(at: index)
+            if !history.contains(text) {
+                history.insert(text, at: 0)
+                if history.count > 50 { history.removeLast(history.count - 50) }
+            }
+        } else {
+            pinned.insert(text, at: 0)
+        }
+    }
+
+    func removeHistory(_ text: String) {
+        history.removeAll { $0 == text }
+        pinned.removeAll { $0 == text }
+    }
+
+    func clearHistory() {
+        history = []
+        pinned = []
     }
 }

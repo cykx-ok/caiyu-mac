@@ -73,6 +73,18 @@ enum Diagnostics {
         precondition(TemperatureReader.group("Apple Internal Keyboard / Trackpad") == nil)
         let sample = FanReading(actual: 3500, minimum: 1200, maximum: 7200, mode: 0, target: 4000, count: 1, override: nil)
         precondition(!sample.allows(3500) && sample.allows(4500) && !sample.allows(7201))
+        precondition(Usage.rate(0) == "0 B/s" && Usage.rate(512) == "512 B/s" && Usage.rate(1024) == "1.0 KB/s")
+        precondition(Usage.rate(2 * 1048576) == "2.0 MB/s")
+        let net = Usage.networkBytes()
+        precondition(net.down >= 0 && net.up >= 0)
+        let clockDate = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 9, minute: 41))!
+        let clockParts = ClockFace.parts(of: clockDate)
+        precondition(clockParts.time == "09:41" && !clockParts.isNight && clockParts.greeting == "上午好，专注一会儿")
+        precondition(clockParts.dateLine.contains("12月15日") && clockParts.dateLine.contains("周二"))
+        precondition(abs(clockParts.dayFraction - Double(9 * 3600 + 41 * 60) / 86400) < 0.0001)
+        let lateDate = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 23, minute: 30))!
+        let lateParts = ClockFace.parts(of: lateDate)
+        precondition(lateParts.time == "23:30" && lateParts.isNight && lateParts.greeting == "夜深了，早点休息")
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         for index in 0...51 {
@@ -90,7 +102,18 @@ enum Diagnostics {
         board.setString("yes", forType: .init("org.nspasteboard.ConcealedType"))
         model.poll(board)
         precondition(model.history.first == "test-25")
-        model.history = []
+        model.togglePin("test-25")
+        precondition(model.pinned == ["test-25"])
+        model.togglePin("test-25")
+        precondition(model.pinned.isEmpty && model.history.first == "test-25")
+        model.clearHistory()
+        model.pinned = ["pin-only"]
+        model.togglePin("pin-only")
+        precondition(model.pinned.isEmpty && model.history == ["pin-only"])
+        model.clearHistory()
+        precondition(model.history.isEmpty && model.pinned.isEmpty)
+        model.fan.preview = FanReading(actual: 1209, minimum: 1199, maximum: 7199, mode: 0, target: 0, count: 1, override: nil)
+        model.fan.refresh()
         let pond = checkPond()
         let initial = model.light
         defer { model.light = initial }
@@ -100,6 +123,19 @@ enum Diagnostics {
             for page in 0...4 {
                 render(Dashboard(model: model, page: .constant(page), pondTab: .constant(0)), "\(theme)-\(page)")
             }
+            let savedHistory = model.history
+            let savedPinned = model.pinned
+            model.history = [
+                "https://github.com/cykx-ok/caiyu-mac/releases/latest",
+                "菜鱼小助手 v0.4.0：全新柔光界面、四个桌面小组件与自绘控件。",
+                "swiftc -O -parse-as-library Sources/*.swift -o build/Caiyu",
+                "今天下午三点开产品评审会，记得带上最新截图。",
+                "brew install --cask caiyu-assistant",
+            ]
+            model.pinned = ["swiftc -O -parse-as-library Sources/*.swift -o build/Caiyu"]
+            render(Dashboard(model: model, page: .constant(1), pondTab: .constant(0)), "\(theme)-clipboard")
+            model.history = savedHistory
+            model.pinned = savedPinned
             model.pond.preview(PondLog())
             render(Dashboard(model: model, page: .constant(5), pondTab: .constant(0)), "\(theme)-5")
             model.pond.preview(pond)
@@ -113,11 +149,11 @@ enum Diagnostics {
             model.keyboardLayout = initialLayout
             model.pondTab = 0
             render(AquariumView(model: model, pond: model.pond), "\(theme)-aquarium")
-            let settings = SettingsView(model: model)
-                .padding(20).frame(width: 356, height: 424, alignment: .topLeading)
-                .foregroundColor(model.ink).background(model.background)
-                .environment(\.colorScheme, light ? .light : .dark)
-            render(settings, "\(theme)-settings")
+            render(ResourceCard(model: model), "\(theme)-widget-resource")
+            render(PondWidget(model: model, pond: model.pond), "\(theme)-widget-pond")
+            let demoDate = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 9, minute: 41))!
+            render(ClockWidget(model: model, fixedDate: demoDate), "\(theme)-widget-clock")
+            render(Dashboard(model: model, page: .constant(0), pondTab: .constant(0), startSettings: true), "\(theme)-settings")
             render(PondScene(light: light, stage: 6).frame(width: 236, height: 144).background(model.background), "\(theme)-scene")
             render(VStack {
                 HStack { Art.fish.resizable().scaledToFit().frame(width: 90); Art.current.resizable().frame(width: 90, height: 30) }
