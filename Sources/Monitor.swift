@@ -132,6 +132,11 @@ final class Monitor: ObservableObject {
     @Published var card = UserDefaults.standard.object(forKey: "card") as? Bool ?? true { didSet { UserDefaults.standard.set(card, forKey: "card"); showCard?(); syncUsageTimer() } }
     @Published var pondWidget = UserDefaults.standard.object(forKey: "pondWidget") as? Bool ?? true { didSet { UserDefaults.standard.set(pondWidget, forKey: "pondWidget"); showPondWidget?() } }
     @Published var clockWidget = UserDefaults.standard.object(forKey: "clockWidget") as? Bool ?? true { didSet { UserDefaults.standard.set(clockWidget, forKey: "clockWidget"); showClockWidget?() } }
+    @Published var dailyGoal = UserDefaults.standard.object(forKey: "dailyGoal") as? Int ?? 8000 { didSet { UserDefaults.standard.set(dailyGoal, forKey: "dailyGoal") } }
+
+    func dailyProgress(for total: Int) -> Double {
+        min(1, max(0, Double(total) / Double(max(1000, dailyGoal))))
+    }
     @Published var floating = UserDefaults.standard.bool(forKey: "float") { didSet { UserDefaults.standard.set(floating, forKey: "float"); showCard?(); showAquarium?(); showPondWidget?(); showClockWidget?() } }
     @Published var aquarium = UserDefaults.standard.object(forKey: "aquarium") as? Bool ?? true { didSet { UserDefaults.standard.set(aquarium, forKey: "aquarium"); showAquarium?() } }
     /// 0 = Mac 键盘，1 = Windows 键盘；只影响热力图的底行和修饰键名称。

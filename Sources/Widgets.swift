@@ -60,6 +60,7 @@ struct ResourceCard: View {
                     .trim(from: 0, to: progress)
                     .stroke(color, style: StrokeStyle(lineWidth: 5, lineCap: .round))
                     .rotationEffect(.degrees(-90))
+                    .animation(.easeOut(duration: 0.4), value: progress)
                 Text(value.map { "\($0)%" } ?? "—")
                     .font(.system(size: 15, weight: .semibold, design: .rounded)).monospacedDigit()
             }.frame(width: 56, height: 56)
@@ -80,15 +81,29 @@ struct PondWidget: View {
         let today = log.data(for: .today)
         let peak = max(1, today.hours.max() ?? 1)
         let leader = today.counts.max { $0.value == $1.value ? $0.key > $1.key : $0.value < $1.value }?.key
+        let progress = model.dailyProgress(for: today.total)
+        let reached = today.total >= model.dailyGoal
+        let ringStyle: AnyShapeStyle = reached ? AnyShapeStyle(model.apricot) : AnyShapeStyle(model.accent)
         HStack(spacing: 13) {
-            ZStack {
-                Circle().stroke(model.mint.opacity(0.16), lineWidth: 5)
-                Circle()
-                    .trim(from: 0, to: max(0.03, log.progress))
-                    .stroke(model.accent, style: StrokeStyle(lineWidth: 5, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                Art.fish.resizable().scaledToFit().frame(width: 40)
-            }.frame(width: 72, height: 72)
+            ZStack(alignment: .bottomTrailing) {
+                ZStack {
+                    Circle().stroke(model.mint.opacity(0.16), lineWidth: 5)
+                    Circle()
+                        .trim(from: 0, to: max(0.03, progress))
+                        .stroke(ringStyle, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .animation(.easeOut(duration: 0.4), value: progress)
+                    Art.fish.resizable().scaledToFit().frame(width: 40)
+                }.frame(width: 72, height: 72)
+                if reached {
+                    Image(systemName: "checkmark.seal.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(model.apricot)
+                        .padding(2)
+                        .background(model.surface, in: Circle())
+                        .offset(x: 2, y: 2)
+                }
+            }
             VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                     Text("今日鱼塘").font(.system(size: 13, weight: .semibold, design: .rounded))
@@ -98,7 +113,7 @@ struct PondWidget: View {
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text("\(today.total)").font(.system(size: 25, weight: .bold, design: .rounded)).monospacedDigit()
-                    Text("次敲击").font(.system(size: 10.5)).foregroundColor(model.muted)
+                    Text("/ \(model.dailyGoal.formatted())").font(.system(size: 10.5, weight: .medium)).foregroundColor(reached ? model.apricot : model.muted).monospacedDigit()
                     Spacer(minLength: 2)
                     if let leader {
                         WidgetBadge(icon: "fish", text: "领游 \(Pond.name(leader))", color: model.muted)
@@ -131,7 +146,7 @@ struct PondWidget: View {
         .environment(\.colorScheme, model.light ? .light : .dark)
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("今日鱼塘，等级 \(log.stage + 1)，今日敲击 \(today.total) 次，连击 \(log.career.streak) 天")
+        .accessibilityLabel("今日鱼塘，等级 \(log.stage + 1)，今日敲击 \(today.total) 次，目标 \(model.dailyGoal) 次，连击 \(log.career.streak) 天")
     }
 }
 
@@ -257,6 +272,10 @@ struct WidgetCenterView: View {
 
     private var anyActive: Bool { activeCount > 0 }
 
+    private var allActive: Bool {
+        model.card && model.pondWidget && model.aquarium && model.clockWidget
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
@@ -268,7 +287,7 @@ struct WidgetCenterView: View {
                 StatusChip(text: "\(activeCount) / 4 已开启", icon: nil, color: activeCount > 0 ? model.mint : model.muted)
             }
             widgetRow(icon: "waveform.path.ecg", color: model.mint, title: "系统资源卡片", detail: "CPU、内存、磁盘、网络与电量", isOn: $model.card)
-            widgetRow(icon: "chart.bar.xaxis", color: model.sky, title: "今日鱼塘", detail: "等级进度、今日敲击与 24 小时节奏", isOn: $model.pondWidget)
+            widgetRow(icon: "chart.bar.xaxis", color: model.sky, title: "今日鱼塘", detail: "等级进度、今日目标与 24 小时节奏", isOn: $model.pondWidget)
             widgetRow(icon: "fish", color: model.apricot, title: "桌面鱼缸", detail: "会游动的小鱼、水草和气泡", isOn: $model.aquarium)
             widgetRow(icon: "clock", color: model.mint, title: "桌面时钟", detail: "大号时间、日期问候与今日进度", isOn: $model.clockWidget)
             HStack(spacing: 9) {
@@ -290,6 +309,23 @@ struct WidgetCenterView: View {
                 Image(systemName: "hand.draw").font(.system(size: 10))
                 Text("位置会自动记住").font(.system(size: 10.5))
                 Spacer()
+                Button {
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        let target = !allActive
+                        model.card = target
+                        model.pondWidget = target
+                        model.aquarium = target
+                        model.clockWidget = target
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: allActive ? "rectangle.compress.vertical" : "square.grid.2x2").font(.system(size: 9, weight: .semibold))
+                        Text(allActive ? "全部收起" : "全部开启").font(.system(size: 10.5, weight: .medium))
+                    }
+                    .foregroundColor(model.mint)
+                }
+                .buttonStyle(.plain)
+                .help(allActive ? "关闭全部桌面小组件" : "开启全部桌面小组件")
                 Button {
                     model.resetWidgets?()
                 } label: {

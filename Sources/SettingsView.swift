@@ -8,7 +8,7 @@ struct SettingsView: View {
     @State private var importing = false
 
     private var version: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.4.0"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.5.0"
     }
 
     var body: some View {
@@ -38,7 +38,7 @@ struct SettingsView: View {
                 }
                 section("桌面小组件") {
                     settingRow("waveform.path.ecg", "系统资源卡片", "CPU、内存、磁盘、网络与电量", isOn: $model.card)
-                    settingRow("chart.bar.xaxis", "今日鱼塘", "等级进度、今日敲击与 24 小时节奏", isOn: $model.pondWidget)
+                    settingRow("chart.bar.xaxis", "今日鱼塘", "等级进度、今日目标与 24 小时节奏", isOn: $model.pondWidget)
                     settingRow("fish", "桌面鱼缸", "让小鱼在桌面上慢慢游", isOn: $model.aquarium)
                     settingRow("clock", "桌面时钟", "大号时间、日期问候与今日进度", isOn: $model.clockWidget)
                 }

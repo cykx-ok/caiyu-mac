@@ -3,8 +3,10 @@ import SwiftUI
 final class FanControl: ObservableObject {
     private let sensor = FanSMC()
     @Published var reading: FanReading?
+    @Published private(set) var history: [Int] = []
     /// 截图 / 演示模式使用的示例读数，正常运行时为 nil。
     var preview: FanReading?
+    var previewHistory: [Int]?
     @Published var busy = false
     @Published var message = "仅临时提高转速。首次操作需管理员确认。"
     private var lease: Process?
@@ -15,7 +17,17 @@ final class FanControl: ObservableObject {
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(stop), name: NSWorkspace.willSleepNotification, object: nil)
     }
 
-    func refresh() { reading = preview ?? sensor?.sample() }
+    func refresh() {
+        if let preview {
+            reading = preview
+            if let previewHistory { history = previewHistory }
+            return
+        }
+        guard let sample = sensor?.sample() else { return }
+        reading = sample
+        history.append(sample.actual)
+        if history.count > 40 { history.removeFirst(history.count - 40) }
+    }
 
     func observe(_ visible: Bool) {
         timer?.invalidate()
@@ -92,27 +104,37 @@ struct FanView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 9) {
             if let reading = fan.reading {
-                HStack(spacing: 12) {
-                    ZStack {
-                        Circle().fill(model.mint.opacity(0.12)).frame(width: 52, height: 52)
-                        FanBlades(color: model.mint)
-                            .frame(width: 26, height: 26)
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(alignment: .firstTextBaseline, spacing: 5) {
-                            Text("\(String(reading.actual))").font(.system(size: 27, weight: .bold, design: .rounded)).monospacedDigit()
-                            Text("RPM").font(.system(size: 10, weight: .semibold)).foregroundColor(model.muted)
+                VStack(spacing: 8) {
+                    HStack(spacing: 12) {
+                        ZStack {
+                            Circle().fill(model.mint.opacity(0.12)).frame(width: 52, height: 52)
+                            FanBlades(color: model.mint)
+                                .frame(width: 26, height: 26)
                         }
-                        Text("风扇 1 · \(reading.minimum)–\(reading.maximum) RPM").font(.system(size: 10.5)).foregroundColor(model.muted).monospacedDigit()
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                                Text("\(String(reading.actual))").font(.system(size: 27, weight: .bold, design: .rounded)).monospacedDigit()
+                                Text("RPM").font(.system(size: 10, weight: .semibold)).foregroundColor(model.muted)
+                            }
+                            Text("风扇 1 · \(reading.minimum)–\(reading.maximum) RPM").font(.system(size: 10.5)).foregroundColor(model.muted).monospacedDigit()
+                        }
+                        Spacer(minLength: 4)
+                        StatusChip(
+                            text: reading.automatic ? "系统自动" : reading.mode == 1 ? "手动调速" : "其他模式",
+                            icon: reading.automatic ? "leaf.fill" : "hand.raised.fill",
+                            color: reading.automatic ? model.mint : model.apricot
+                        )
                     }
-                    Spacer(minLength: 4)
-                    StatusChip(
-                        text: reading.automatic ? "系统自动" : reading.mode == 1 ? "手动调速" : "其他模式",
-                        icon: reading.automatic ? "leaf.fill" : "hand.raised.fill",
-                        color: reading.automatic ? model.mint : model.apricot
-                    )
+                    if fan.history.count >= 2 {
+                        HStack(spacing: 7) {
+                            Text("转速趋势").font(.system(size: 9.5, weight: .medium)).foregroundColor(model.muted)
+                            CaiyuSparkline(model: model, values: fan.history.map { Double($0) }, color: model.mint)
+                                .frame(height: 20)
+                            Text("近 \(fan.history.count) 秒").font(.system(size: 9)).foregroundColor(model.muted).monospacedDigit().frame(width: 46, alignment: .trailing)
+                        }
+                    }
                 }
                 .caiyuCard(model, radius: 18, padding: 14)
 
@@ -187,7 +209,7 @@ struct FanView: View {
                                 .font(.system(size: 10.5)).fixedSize(horizontal: false, vertical: true)
                         }.foregroundColor(model.muted)
                     }
-                    .caiyuCard(model, radius: 18, padding: 14)
+                    .caiyuCard(model, radius: 18, padding: 12)
                     HStack(spacing: 6) {
                         StatusChip(text: "5 分钟自动恢复", icon: "timer", color: model.muted)
                         StatusChip(text: "升温自动停止", icon: "thermometer.high", color: model.muted)

@@ -31,7 +31,8 @@ struct Dashboard: View {
     }
 
     static let baseHeight: CGFloat = 456
-    static let pondHeight: CGFloat = 552
+    static let pondHeight: CGFloat = 580
+    static let dailyGoalOptions = [5000, 8000, 12000, 20000]
 
     private var height: CGFloat {
         showSettings ? Self.baseHeight : (page == 5 ? Self.pondHeight : Self.baseHeight)
@@ -131,6 +132,7 @@ struct Dashboard: View {
                         .trim(from: 0, to: min(1, max(0, chargeValue / 100)))
                         .stroke(model.accent, style: StrokeStyle(lineWidth: 8, lineCap: .round))
                         .rotationEffect(.degrees(-90))
+                        .animation(.easeOut(duration: 0.5), value: chargeValue)
                     VStack(spacing: 0) {
                         Text(model.power.charge).font(.system(size: 23, weight: .bold, design: .rounded)).monospacedDigit()
                         Text("电量").font(.system(size: 10)).foregroundColor(model.muted)
@@ -288,6 +290,12 @@ struct Dashboard: View {
                         .onSubmit {
                             if let first = (visiblePinned + visibleHistory).first { model.copy(first) }
                         }
+                    if !search.isEmpty {
+                        Text("\(visiblePinned.count + visibleHistory.count) 条").font(.system(size: 9.5)).foregroundColor(model.muted).monospacedDigit()
+                        Button { search = "" } label: {
+                            Image(systemName: "xmark.circle.fill").font(.system(size: 10.5)).foregroundColor(model.muted)
+                        }.buttonStyle(.plain).accessibilityLabel("清除搜索")
+                    }
                 }
                 .padding(.horizontal, 10).padding(.vertical, 7)
                 .background(model.surface.opacity(0.8), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -302,13 +310,13 @@ struct Dashboard: View {
                                 Text("\(visiblePinned.count) 条").font(.system(size: 10)).monospacedDigit()
                             }
                             .foregroundColor(model.mint).padding(.horizontal, 2).padding(.top, 2)
-                            ForEach(visiblePinned, id: \.self) { text in ClipboardRow(model: model, text: text, pinned: true) }
+                            ForEach(visiblePinned, id: \.self) { text in ClipboardRow(model: model, text: text, query: search, pinned: true) }
                         }
                         if !visiblePinned.isEmpty && !visibleHistory.isEmpty {
                             Text("最近记录").font(.system(size: 10, weight: .semibold)).foregroundColor(model.muted)
                                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 2).padding(.top, 3)
                         }
-                        ForEach(visibleHistory, id: \.self) { text in ClipboardRow(model: model, text: text, pinned: false) }
+                        ForEach(visibleHistory, id: \.self) { text in ClipboardRow(model: model, text: text, query: search, pinned: false) }
                         if visiblePinned.isEmpty && visibleHistory.isEmpty {
                             Text("没有匹配的记录").font(.system(size: 11)).foregroundColor(model.muted).padding(.top, 16)
                         }
@@ -324,15 +332,32 @@ struct Dashboard: View {
 private struct ClipboardRow: View {
     @ObservedObject var model: Monitor
     let text: String
+    let query: String
     let pinned: Bool
     @State private var hover = false
+
+    private var highlighted: AttributedString {
+        var string = AttributedString(text)
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return string }
+        var searchRange = text.startIndex..<text.endIndex
+        while let found = text.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive], range: searchRange) {
+            if let range = Range(found, in: string) {
+                string[range].foregroundColor = model.mint
+                string[range].font = .system(size: 12, weight: .semibold)
+            }
+            searchRange = found.upperBound..<text.endIndex
+            if searchRange.isEmpty { break }
+        }
+        return string
+    }
 
     var body: some View {
         HStack(spacing: 7) {
             Button { model.copy(text) } label: {
                 HStack(alignment: .top, spacing: 7) {
                     Image(systemName: pinned ? "pin.fill" : "doc.on.doc").font(.system(size: 10)).foregroundColor(model.mint.opacity(0.85)).padding(.top, 1)
-                    Text(text).font(.system(size: 12)).lineLimit(2).multilineTextAlignment(.leading)
+                    Text(highlighted).font(.system(size: 12)).lineLimit(2).multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }
             }.buttonStyle(.plain)

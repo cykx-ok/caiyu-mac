@@ -90,11 +90,12 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         tank.orderFrontRegardless()
         model.history = [
             "https://github.com/cykx-ok/caiyu-mac/releases/latest",
-            "菜鱼小助手 v0.4.0：全新柔光界面、四个桌面小组件与自绘控件。",
+            "菜鱼小助手 v0.5.0：每日敲击目标、风扇趋势与更顺手的组件 / 剪贴板体验。",
             "今天下午三点评审会，记得带上最新截图。",
         ]
         model.pinned = ["swiftc -O -parse-as-library Sources/*.swift -o build/Caiyu"]
         model.fan.preview = FanReading(actual: 1209, minimum: 1199, maximum: 7199, mode: 0, target: 0, count: 1, override: nil)
+        model.fan.previewHistory = [1150, 1172, 1166, 1188, 1175, 1196, 1192, 1209]
         model.fan.refresh()
 
         let sequence: [(page: Int, tab: Int, light: Bool)] = [
@@ -105,7 +106,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             model.light = shot.light
             model.page = shot.page
             model.pondTab = shot.tab
-            let height: CGFloat = shot.page == 5 ? 592 : 496
+            let height: CGFloat = shot.page == 5 ? Self.pondHeight + 40 : Self.baseHeight + 40
             window.setFrame(NSRect(x: x, y: top - height, width: width, height: height), display: true)
         }
         show(sequence[0])
@@ -180,6 +181,9 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         menu.addItem(widgetItem("今日鱼塘", on: model.pondWidget, action: #selector(togglePondWidgetFromMenu)))
         menu.addItem(widgetItem("桌面鱼缸", on: model.aquarium, action: #selector(toggleAquariumFromMenu)))
         menu.addItem(widgetItem("桌面时钟", on: model.clockWidget, action: #selector(toggleClockWidgetFromMenu)))
+        let allWidgets = model.card && model.pondWidget && model.aquarium && model.clockWidget
+        menu.addItem(menuItem(allWidgets ? "收起全部桌面小组件" : "显示全部桌面小组件", #selector(toggleAllWidgetsFromMenu), key: ""))
+        menu.addItem(menuItem("重置桌面小组件位置", #selector(resetWidgetsFromMenu), key: ""))
         menu.addItem(.separator())
         menu.addItem(widgetItem("置于其他窗口上方", on: model.floating, action: #selector(toggleFloatingFromMenu)))
         menu.addItem(.separator())
@@ -210,6 +214,16 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     @objc private func togglePondWidgetFromMenu() { model.pondWidget.toggle() }
     @objc private func toggleAquariumFromMenu() { model.aquarium.toggle() }
     @objc private func toggleClockWidgetFromMenu() { model.clockWidget.toggle() }
+
+    @objc private func toggleAllWidgetsFromMenu() {
+        let target = !(model.card && model.pondWidget && model.aquarium && model.clockWidget)
+        model.card = target
+        model.pondWidget = target
+        model.aquarium = target
+        model.clockWidget = target
+    }
+
+    @objc private func resetWidgetsFromMenu() { resetWidgetPositions() }
     @objc private func toggleFloatingFromMenu() { model.floating.toggle() }
     @objc private func quitFromMenu() { NSApp.terminate(nil) }
 

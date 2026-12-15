@@ -286,6 +286,47 @@ struct CaiyuSegmented<Value: Hashable>: View {
     }
 }
 
+/// 轻量迷你趋势线：自动归一化，带柔光面积与末端圆点。
+struct CaiyuSparkline: View {
+    @ObservedObject var model: Monitor
+    let values: [Double]
+    var color: Color?
+
+    var body: some View {
+        let tint = color ?? model.mint
+        GeometryReader { proxy in
+            let width = max(1, proxy.size.width)
+            let height = max(1, proxy.size.height)
+            let data: [Double] = values.count >= 2 ? values : [values.first ?? 0, values.first ?? 0]
+            let low = data.min() ?? 0
+            let high = data.max() ?? 1
+            let span = max(1, high - low)
+            let points = data.enumerated().map { index, value in
+                CGPoint(
+                    x: width * CGFloat(index) / CGFloat(max(1, data.count - 1)),
+                    y: height - 3 - CGFloat((value - low) / span) * max(0, height - 6)
+                )
+            }
+            ZStack {
+                Path { path in
+                    path.move(to: CGPoint(x: 0, y: height))
+                    for point in points { path.addLine(to: point) }
+                    path.addLine(to: CGPoint(x: width, y: height))
+                    path.closeSubpath()
+                }
+                .fill(LinearGradient(colors: [tint.opacity(0.24), tint.opacity(0.02)], startPoint: .top, endPoint: .bottom))
+                Path { path in
+                    path.move(to: points[0])
+                    for point in points.dropFirst() { path.addLine(to: point) }
+                }
+                .stroke(tint, style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+                Circle().fill(tint).frame(width: 5, height: 5).position(points[points.count - 1])
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 /// 统一的圆角进度条，替代系统细线进度条。
 struct CaiyuProgress: View {
     @ObservedObject var model: Monitor

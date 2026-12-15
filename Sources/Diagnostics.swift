@@ -113,10 +113,22 @@ enum Diagnostics {
         model.clearHistory()
         precondition(model.history.isEmpty && model.pinned.isEmpty)
         model.fan.preview = FanReading(actual: 1209, minimum: 1199, maximum: 7199, mode: 0, target: 0, count: 1, override: nil)
+        model.fan.previewHistory = [1150, 1172, 1166, 1188, 1175, 1196, 1192, 1209]
         model.fan.refresh()
+        precondition(model.fan.history.count == 8 && model.fan.history.last == 1209)
+        let savedGoal = model.dailyGoal
+        model.dailyGoal = 8000
+        precondition(abs(model.dailyProgress(for: 4000) - 0.5) < 0.0001)
+        precondition(model.dailyProgress(for: 8000) == 1 && model.dailyProgress(for: 12000) == 1)
+        precondition(model.dailyProgress(for: 0) == 0)
         let pond = checkPond()
         let initial = model.light
-        defer { model.light = initial }
+        defer {
+            model.light = initial
+            model.dailyGoal = savedGoal
+            model.fan.preview = nil
+            model.fan.previewHistory = nil
+        }
         for light in [true, false] {
             model.light = light
             let theme = light ? "day" : "night"
@@ -127,7 +139,7 @@ enum Diagnostics {
             let savedPinned = model.pinned
             model.history = [
                 "https://github.com/cykx-ok/caiyu-mac/releases/latest",
-                "菜鱼小助手 v0.4.0：全新柔光界面、四个桌面小组件与自绘控件。",
+                "菜鱼小助手 v0.5.0：每日敲击目标、风扇趋势与更顺手的组件 / 剪贴板体验。",
                 "swiftc -O -parse-as-library Sources/*.swift -o build/Caiyu",
                 "今天下午三点开产品评审会，记得带上最新截图。",
                 "brew install --cask caiyu-assistant",
@@ -151,6 +163,9 @@ enum Diagnostics {
             render(AquariumView(model: model, pond: model.pond), "\(theme)-aquarium")
             render(ResourceCard(model: model), "\(theme)-widget-resource")
             render(PondWidget(model: model, pond: model.pond), "\(theme)-widget-pond")
+            model.dailyGoal = 5000
+            render(PondWidget(model: model, pond: model.pond), "\(theme)-widget-pond-goal")
+            model.dailyGoal = 8000
             let demoDate = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 9, minute: 41))!
             render(ClockWidget(model: model, fixedDate: demoDate), "\(theme)-widget-clock")
             render(Dashboard(model: model, page: .constant(0), pondTab: .constant(0), startSettings: true), "\(theme)-settings")

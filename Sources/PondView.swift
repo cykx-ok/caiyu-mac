@@ -144,14 +144,42 @@ struct PondView: View {
 
     private func growth(companions: [CGFloat]) -> some View {
         let today = log.data(for: .today).total
+        let progress = model.dailyProgress(for: today)
+        let reached = today >= model.dailyGoal
         return HStack(spacing: 8) {
             PondScene(light: model.light, stage: log.stage, companions: companions, paused: !model.popoverVisible).frame(width: 126, height: 82)
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 5) {
                 Text("Lv.\(log.stage + 1)  \(PondLog.titles[log.stage])").font(.headline).lineLimit(1).minimumScaleFactor(0.8)
                 Text("海域 · \(log.zone)\(ecologyNote())").font(.caption).foregroundColor(apricot).lineLimit(1).minimumScaleFactor(0.8)
                 CaiyuProgress(model: model, value: log.progress, total: 1, height: 5)
                 Text(log.next.map { "再敲 \($0 - log.lifetime) 次进化" } ?? "已满级 · 累计 \(log.lifetime) 次")
                     .font(.caption).foregroundColor(model.muted).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+                HStack(spacing: 6) {
+                    Text("今日目标").font(.system(size: 10, weight: .medium)).foregroundColor(model.muted)
+                    CaiyuProgress(model: model, value: Double(today), total: Double(model.dailyGoal), color: reached ? apricot : model.mint, height: 4)
+                    Menu {
+                        ForEach(Dashboard.dailyGoalOptions, id: \.self) { goal in
+                            Button {
+                                model.dailyGoal = goal
+                            } label: {
+                                if goal == model.dailyGoal { Label("\(goal) 次/天", systemImage: "checkmark") } else { Text("\(goal) 次/天") }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 2) {
+                            Text(reached ? "已达标" : "\(Int((progress * 100).rounded()))%")
+                                .font(.system(size: 10, weight: .semibold, design: .rounded)).monospacedDigit()
+                            Image(systemName: "chevron.down").font(.system(size: 7, weight: .semibold))
+                        }
+                        .foregroundColor(reached ? apricot : model.mint)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("每日目标 \(model.dailyGoal) 次 · 点击调整")
+                    .accessibilityLabel("每日目标 \(model.dailyGoal) 次，已完成 \(Int((progress * 100).rounded()))%")
+                }
+                .frame(height: 14)
                 Text("今日 \(today) 次 · 连击 \(log.career.streak) 天 · 活跃 \(log.career.activeDays) 天")
                     .font(.caption2).foregroundColor(model.muted).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
             }
