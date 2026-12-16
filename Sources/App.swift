@@ -1,6 +1,20 @@
 import SwiftUI
 import Combine
 
+/// Fixed status-item geometry. Variable-width status items shift every time the
+/// live network title changes; keeping the slot length constant stops the menu
+/// bar from jittering while rates update.
+enum StatusBarLayout {
+    static let iconLength: CGFloat = 30
+    static let networkLength: CGFloat = 118
+    static let maxSampleTitle = "↓999M/s ↑999M/s"
+
+    static func titleFits(_ title: String, font: NSFont) -> Bool {
+        let width = (title as NSString).size(withAttributes: [.font: font]).width
+        return width + 10 <= networkLength
+    }
+}
+
 @main
 struct CaiyuApp: App {
     @NSApplicationDelegateAdaptor(Delegate.self) var delegate
@@ -10,7 +24,7 @@ struct CaiyuApp: App {
 final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, WidgetPanelMoveHandler {
     let model = Monitor()
     let popup = NSPopover()
-    lazy var status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    lazy var status = NSStatusBar.system.statusItem(withLength: StatusBarLayout.iconLength)
     var pondPreviewWindow: NSWindow?
     var widgetPanels: [WidgetKind: WidgetPanel] = [:]
     var placingWidgets = false
@@ -57,8 +71,8 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
         }
         let button = status.button
         button?.image = Self.menuFish
-        button?.imagePosition = .imageLeading
-        button?.toolTip = "菜鱼 Mac 小助手 · 电池 / 剪贴板 / 组件 / 风扇 / 温度 / 鱼塘 / 状态 / 实验室"
+        button?.imagePosition = .imageOnly
+        button?.toolTip = "菜鱼 Mac 小助手 · 电池 / 硬件 / 键盘记录 / 活动 / 组件 / 剪贴板 / 实验室"
         button?.target = self
         button?.action = #selector(toggle)
         _ = button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -116,7 +130,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
         }
     }
 
-    /// `--demo`：用模拟数据在固定位置的独立窗口里轮播各个页面、日落切换与鱼塘子视图，供录屏；退出应用即结束。
+    /// `--demo`：用模拟数据在固定位置的独立窗口里轮播各个页面、日落切换与键盘记录子视图，供录屏；退出应用即结束。
     private func runDemo() {
         PondSnapshotAudit.loadInsights(into: model, date: model.activityDate)
         for panel in widgetPanels.values { panel.orderOut(nil) }
@@ -132,17 +146,9 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
         window.contentView = NSHostingView(rootView: Dashboard(model: model, page: Binding(get: { self.model.page }, set: { self.model.page = $0 }), pondTab: Binding(get: { self.model.pondTab }, set: { self.model.pondTab = $0 }))
             .clipShape(RoundedRectangle(cornerRadius: 18)))
         window.orderFrontRegardless()
-        // 左侧再放一个桌面鱼缸，录屏时可以单独裁出小鱼游动。
-        let tank = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 356, height: 206), styleMask: [.borderless], backing: .buffered, defer: false)
-        tank.backgroundColor = NSColor(calibratedRed: 18/255, green: 26/255, blue: 50/255, alpha: 1)
-        tank.isOpaque = false
-        tank.level = .floating
-        tank.contentView = NSHostingView(rootView: AquariumView(model: model, pond: model.pond))
-        tank.setFrameOrigin(NSPoint(x: x - 376, y: top - 330))
-        tank.orderFrontRegardless()
         model.history = [
             "https://github.com/cykx-ok/caiyu-mac/releases/latest",
-            "菜鱼 Mac 小助手：电脑状态、前台应用时长、网络波动与累计成长鱼塘。",
+            "菜鱼 Mac 小助手：硬件、键盘记录、活动统计与桌面组件。",
             "今天下午三点评审会，记得带上最新截图。",
         ]
         model.pinned = ["swiftc -O -parse-as-library Sources/*.swift -o build/Caiyu"]
@@ -151,8 +157,10 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
         model.fan.refresh()
 
         let sequence: [(page: Int, tab: Int, light: Bool)] = [
-            (0, 0, true), (1, 0, true), (2, 0, true), (3, 0, true), (4, 0, true),
-            (5, 0, true), (5, 1, true), (5, 2, false), (5, 3, false), (5, 4, false), (6, 0, false), (7, 0, false),
+            (AppPage.battery, 0, true), (AppPage.hardware, 0, true), (AppPage.hardware, 3, true),
+            (AppPage.keyboard, 0, true), (AppPage.keyboard, 1, true), (AppPage.keyboard, 2, false),
+            (AppPage.keyboard, 3, false), (AppPage.keyboard, 4, false), (AppPage.activity, 0, false),
+            (AppPage.widgets, 0, false), (AppPage.lab, 0, false), (AppPage.clipboard, 0, false),
         ]
         func show(_ shot: (page: Int, tab: Int, light: Bool)) {
             model.light = shot.light
@@ -170,11 +178,11 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
         }
     }
 
-    /// 状态栏按钮在首个运行循环后才完成布局，稍等再弹出；`--open-window` 直接进鱼塘。
+    /// 状态栏按钮在首个运行循环后才完成布局，稍等再弹出；`--open-window` 直接进键盘记录。
     private func openWindowSoon(pond: Bool) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
             guard let self else { return }
-            if pond { self.model.page = 5 }
+            if pond { self.model.page = AppPage.keyboard }
             NSApp.activate(ignoringOtherApps: true)
             self.toggle()
         }
@@ -237,8 +245,9 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
         menu.autoenablesItems = false
         menu.addItem(menuItem("打开菜鱼 Mac 小助手", #selector(openFromMenu), key: "o"))
         menu.addItem(menuItem("剪贴板历史", #selector(openClipboardFromMenu), key: "b"))
-        menu.addItem(menuItem("直达鱼塘", #selector(openPondFromMenu), key: "p"))
+        menu.addItem(menuItem("键盘记录", #selector(openPondFromMenu), key: "p"))
         menu.addItem(menuItem("今日键盘热力图", #selector(openTodayHeatmap), key: "h"))
+        menu.addItem(menuItem("硬件与内核", #selector(openHardwareFromMenu), key: "e"))
         menu.addItem(menuItem("今日用机与开屏", #selector(openInsightsFromMenu), key: "u"))
         menu.addItem(menuItem("应用使用排行", #selector(openAppsFromMenu), key: "a"))
         menu.addItem(menuItem("网络波动与流量", #selector(openNetworkFromMenu), key: "n"))
@@ -274,6 +283,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
         guard let button = status.button else { preconditionFailure("Missing status bar button") }
         model.updateStatusItem = { [weak self] in self?.updateStatusItem() }
         updateStatusItem()
+        precondition(status.length == StatusBarLayout.iconLength)
         precondition(button.title.isEmpty && button.image?.isTemplate == true)
         precondition(button.image?.size == NSSize(width: 18, height: 18))
         func choose(_ name: String) {
@@ -284,25 +294,31 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
             RunLoop.current.run(until: Date().addingTimeInterval(0.12))
         }
         choose("菜单栏显示实时网速")
+        precondition(status.length == StatusBarLayout.networkLength && button.alignment == .left)
         precondition(button.title == "采样中" && button.image == nil)
+        precondition(StatusBarLayout.titleFits(StatusBarLayout.maxSampleTitle, font: button.font ?? .monospacedDigitSystemFont(ofSize: 11, weight: .medium)))
         PondSnapshotAudit.loadInsights(into: model, date: model.activityDate)
         updateStatusItem()
+        precondition(status.length == StatusBarLayout.networkLength)
         precondition(button.title.contains("↓") && button.title.contains("↑"))
+        precondition(StatusBarLayout.titleFits(button.title, font: button.font ?? .monospacedDigitSystemFont(ofSize: 11, weight: .medium)))
         choose("菜单栏显示实时网速")
-        precondition(button.image?.isTemplate == true && button.title.isEmpty)
+        precondition(status.length == StatusBarLayout.iconLength && button.image?.isTemplate == true && button.title.isEmpty)
         for (name, tab) in [("应用使用排行", InsightTab.apps), ("网络波动与流量", .network), ("今日用机与开屏", .today)] {
             choose(name)
-            precondition(popup.isShown && model.page == 6 && model.insightTab == tab)
+            precondition(popup.isShown && model.page == AppPage.activity && model.insightTab == tab)
         }
         choose("剪贴板历史")
-        precondition(model.page == 1)
+        precondition(model.page == AppPage.clipboard)
+        choose("硬件与内核")
+        precondition(popup.isShown && model.page == AppPage.hardware && model.hardwareTab == .kernel)
         choose("实验室")
-        precondition(popup.isShown && model.page == 7)
+        precondition(popup.isShown && model.page == AppPage.lab)
         choose("系统资源")
         precondition(!model.isWidgetOn(.resources))
         choose("系统资源")
         precondition(model.isWidgetOn(.resources))
-        print("Menu passed: template → sampling → rates → template, popover, apps/network/today/device, lab, widgets and clipboard")
+        print("Menu passed: stable status length, template → sampling → rates → template, popover, apps/network/today/hardware/lab, widgets and clipboard")
     }
 
     private func menuItem(_ title: String, _ action: Selector, key: String) -> NSMenuItem {
@@ -320,7 +336,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
     @objc private func openFromMenu() { if !popup.isShown { togglePopup() } }
 
     @objc private func openClipboardFromMenu() {
-        model.page = 1
+        model.page = AppPage.clipboard
         model.openClipboard.send(())
         if !popup.isShown { togglePopup() }
     }
@@ -332,6 +348,11 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
 
     @objc private func openTodayHeatmap() {
         model.navigateToPond(todayHeatmap: true)
+        if !popup.isShown { togglePopup() }
+    }
+
+    @objc private func openHardwareFromMenu() {
+        model.navigateToHardware(.kernel)
         if !popup.isShown { togglePopup() }
     }
 
@@ -376,14 +397,20 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
     private func updateStatusItem() {
         guard let button = status.button else { return }
         if model.menuBarNetwork {
+            status.length = StatusBarLayout.networkLength
             button.image = nil
+            button.imagePosition = .noImage
+            button.alignment = .left
             button.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
             button.title = model.networkMenuTitle
             button.toolTip = "菜鱼 · \(model.networkConnection.title) · \(button.title)\n右键查看网络波动与流量"
         } else {
+            status.length = StatusBarLayout.iconLength
             button.image = Self.menuFish
+            button.imagePosition = .imageOnly
+            button.alignment = .center
             button.title = ""
-            button.toolTip = "菜鱼 Mac 小助手 · 电池 / 剪贴板 / 组件 / 风扇 / 温度 / 鱼塘 / 状态 / 实验室"
+            button.toolTip = "菜鱼 Mac 小助手 · 电池 / 硬件 / 键盘记录 / 活动 / 组件 / 剪贴板 / 实验室"
         }
     }
 
@@ -438,7 +465,6 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
             existing.level = widgetLevel()
             keepWidgetVisible(kind, panel: existing)
             existing.orderFrontRegardless()
-            if kind == .aquarium { model.aquariumOccluded = !existing.occlusionState.contains(.visible) }
             return
         }
         let panel = WidgetPanel(kind: kind)
@@ -449,10 +475,6 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
         panel.contentView = NSHostingView(rootView: widgetContent(for: kind))
         widgetPanels[kind] = panel
         placeWidget(panel, useStored: true)
-        if kind == .aquarium {
-            NotificationCenter.default.addObserver(self, selector: #selector(updateOcclusion(_:)), name: NSWindow.didChangeOcclusionStateNotification, object: panel)
-            model.aquariumOccluded = !panel.occlusionState.contains(.visible)
-        }
         panel.orderFrontRegardless()
     }
 
@@ -530,8 +552,4 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
         }
     }
 
-    @objc func updateOcclusion(_ notification: Notification) {
-        guard let window = notification.object as? WidgetPanel, window.kind == .aquarium else { return }
-        model.aquariumOccluded = !window.occlusionState.contains(.visible)
-    }
 }

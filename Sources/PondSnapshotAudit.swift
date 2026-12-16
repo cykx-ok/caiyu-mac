@@ -81,6 +81,13 @@ enum PondSnapshotAudit {
         model.battery = BatteryReading(voltage: 12_800, current: -1_150, adapter: nil, capacity: 5_505,
                                        design: 6_075, charge: 62, minutes: 248, external: false, charging: false)
         model.display = DisplayReading(brightness: 62, modeHz: 120, maximumHz: 120, builtIn: true)
+        model.fan.preview = FanReading(actual: 1209, minimum: 1199, maximum: 7199, mode: 0, target: 0, count: 1, override: nil)
+        model.fan.previewHistory = [1150, 1172, 1166, 1188, 1175, 1196, 1192, 1209]
+        model.fan.refresh()
+        model.brightnessHistory = BrightnessHistory.preview(now: date)
+        model.pointerHistory = PointerHistory.preview(now: date)
+        model.pointerSession = ClickCounters(left: 12_842, right: 1_207, other: 86)
+        model.hardwareTab = .kernel
         precondition(model.activity.dayFor(model.activityDate).appRanking.first?.name == "Safari")
         precondition(model.activity.week(ending: model.activityDate).allSatisfy { $0.activeSeconds > 0 })
     }
@@ -112,16 +119,16 @@ enum PondSnapshotAudit {
                      to: output.appendingPathComponent("\(theme)-widget-battery.png"))
             try save(WidgetPreviewCard(model: model, kind: .screen), width: 356, height: 148,
                      to: output.appendingPathComponent("\(theme)-widget-screen.png"))
-            total += 2
+            total += 3
             model.pond.preview(PondLog())
             try save(panel(model, date: date, tab: 0), width: 276, height: 522,
                      to: output.appendingPathComponent("\(theme)-276-empty.png"))
-            total += 2
+            total += 1
             model.pond.preview(sample)
-            let size = Dashboard.size(for: 6)
-            for (tab, name) in [(InsightTab.today, "insights"), (.apps, "apps"), (.network, "network"), (.device, "device")] {
+            let size = Dashboard.size(for: AppPage.activity)
+            for (tab, name) in [(InsightTab.today, "insights"), (.apps, "apps"), (.network, "network")] {
                 model.insightTab = tab
-                try save(Dashboard(model: model, page: .constant(6), pondTab: .constant(0))
+                try save(Dashboard(model: model, page: .constant(AppPage.activity), pondTab: .constant(0))
                     .environment(\.pondStaticPreview, true),
                     width: size.width, height: size.height, to: output.appendingPathComponent("\(theme)-\(name).png"))
                 try save(MacInsightsView(model: model).foregroundColor(model.ink)
@@ -134,32 +141,54 @@ enum PondSnapshotAudit {
             let empty = Monitor(preview: true)
             empty.light = light
             empty.usage = model.usage
-            try save(Dashboard(model: empty, page: .constant(6), pondTab: .constant(0))
+            try save(Dashboard(model: empty, page: .constant(AppPage.activity), pondTab: .constant(0))
                 .environment(\.pondStaticPreview, true), width: size.width, height: size.height,
                 to: output.appendingPathComponent("\(theme)-insights-off.png"))
             total += 1
-            let settingsSize = Dashboard.size(for: 0)
-            try save(Dashboard(model: model, page: .constant(0), pondTab: .constant(0), startSettings: true)
+            let batterySize = Dashboard.size(for: AppPage.battery)
+            try save(Dashboard(model: model, page: .constant(AppPage.battery), pondTab: .constant(0))
+                .environment(\.pondStaticPreview, true), width: batterySize.width, height: batterySize.height,
+                to: output.appendingPathComponent("\(theme)-battery.png"))
+            total += 1
+            let settingsSize = Dashboard.size(for: AppPage.battery)
+            try save(Dashboard(model: model, page: .constant(AppPage.battery), pondTab: .constant(0), startSettings: true)
                 .environment(\.pondStaticPreview, true), width: settingsSize.width, height: settingsSize.height,
                 to: output.appendingPathComponent("\(theme)-insights-settings.png"))
             total += 1
             model.widgets = .preview
-            let widgetSize = Dashboard.size(for: 2)
-            try save(Dashboard(model: model, page: .constant(2), pondTab: .constant(0))
+            let widgetSize = Dashboard.size(for: AppPage.widgets)
+            try save(Dashboard(model: model, page: .constant(AppPage.widgets), pondTab: .constant(0))
                 .environment(\.pondStaticPreview, true), width: widgetSize.width, height: widgetSize.height,
                 to: output.appendingPathComponent("\(theme)-widgets-center.png"))
             total += 1
-            let labSize = Dashboard.size(for: 7)
+            let labSize = Dashboard.size(for: AppPage.lab)
             for (tool, label) in [(LabTool.wifi, "wifi"), (.windows, "windows"), (.screenshot, "screenshot")] {
                 model.labTool = tool
-                try save(Dashboard(model: model, page: .constant(7), pondTab: .constant(0))
+                try save(Dashboard(model: model, page: .constant(AppPage.lab), pondTab: .constant(0))
                     .environment(\.pondStaticPreview, true), width: labSize.width, height: labSize.height,
                     to: output.appendingPathComponent("\(theme)-lab-\(label).png"))
                 total += 1
             }
             model.labTool = .wifi
+            let hardwareSize = Dashboard.size(for: AppPage.hardware)
+            for (tab, label) in [(HardwareTab.kernel, "kernel"), (.screen, "screen"), (.clicks, "clicks"), (.fan, "fan"), (.temp, "temp")] {
+                model.hardwareTab = tab
+                try save(Dashboard(model: model, page: .constant(AppPage.hardware), pondTab: .constant(0))
+                    .environment(\.pondStaticPreview, true), width: hardwareSize.width, height: hardwareSize.height,
+                    to: output.appendingPathComponent("\(theme)-hardware-\(label).png"))
+                total += 1
+            }
+            for (tab, label) in [(HardwareTab.kernel, "kernel"), (.screen, "screen"), (.clicks, "clicks")] {
+                model.hardwareTab = tab
+                try save(HardwareView(model: model).foregroundColor(model.ink)
+                    .environment(\.colorScheme, light ? .light : .dark).environment(\.pondStaticPreview, true)
+                    .padding(3).background { CanvasBackdrop(model: model) },
+                    width: 276, height: 560, to: output.appendingPathComponent("\(theme)-276-hardware-\(label).png"))
+                total += 1
+            }
+            model.hardwareTab = .kernel
         }
-        print("PASS: \(total) isolated screenshots (276pt/356pt, day/deep sea, keyboard layouts, Mac Insights, Device, Widget Center and Lab): \(output.path)")
+        print("PASS: \(total) isolated screenshots (276pt/356pt, day/deep sea, keyboard log, hardware/kernel/screen/clicks, battery, widget center and lab): \(output.path)")
     }
 
     private static func panel(_ model: Monitor, date: Date, tab: Int) -> some View {

@@ -118,7 +118,7 @@ enum PondWorkstationCheck {
         model.pondTab = 4
         model.pondRange = PondLog.Range.lifetime.rawValue
         model.navigateToPond(todayHeatmap: true)
-        precondition(model.page == 5 && model.pondTab == 1 && model.pondRange == PondLog.Range.today.rawValue && routes == 1)
+        precondition(model.page == AppPage.keyboard && model.pondTab == 1 && model.pondRange == PondLog.Range.today.rawValue && routes == 1)
         model.navigateToPond(todayHeatmap: true)
         precondition(model.pondTab == 1 && routes == 2)
         listener.cancel()

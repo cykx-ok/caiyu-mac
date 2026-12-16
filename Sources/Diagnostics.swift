@@ -266,7 +266,7 @@ enum Diagnostics {
         precondition(InsightSummary(preview.activity, ending: now, range: .today).ranked(bySwitches: false).count > 5)
         for tab in InsightTab.allCases {
             preview.navigateToInsights(tab)
-            precondition(preview.page == 6 && preview.insightTab == tab)
+            precondition(preview.page == AppPage.activity && preview.insightTab == tab)
         }
         let suite = "io.github.cykx-ok.caiyu-mac.work-check.\(UUID())"
         let store = UserDefaults(suiteName: suite)!
@@ -363,7 +363,7 @@ enum Diagnostics {
         let midnight = Calendar.current.startOfDay(for: PondWorkstationPreview.referenceDate)
         let online = NetworkConnection(available: true, interface: "Wi‑Fi")
         let offline = NetworkConnection(available: false, interface: "test")
-        model.page = 6
+        model.page = AppPage.activity
         precondition(model.pathSession == nil)
         model.popoverVisible = true
         let closed = model.pathSession!
@@ -475,6 +475,13 @@ enum Diagnostics {
               "Disk:", model.usage.disk as Any, Usage.rate(model.usage.networkDown), Usage.rate(model.usage.networkUp))
         print(model.fan.reading as Any)
         print("Temperatures:", TemperatureReader().sample())
+        let realKernel = KernelReading.read()
+        print("Kernel:", realKernel.releaseText, realKernel.uptimeText, realKernel.loadText, realKernel.memoryText, realKernel.swapText, realKernel.thermal)
+        var detailSampler = CoreSampler()
+        _ = detailSampler.sampleDetailed()
+        Thread.sleep(forTimeInterval: 0.3)
+        let realCores = detailSampler.sampleDetailed()
+        print("Core split:", realCores.kernel as Any, realCores.user as Any, realCores.idle as Any, "cores:", realCores.cores.count)
         precondition(TemperatureReader.group("Keyboard Backlight") == nil)
         precondition(TemperatureReader.group("Keyboard Temp Sensor") == "键盘")
         precondition(TemperatureReader.group("Apple Internal Keyboard / Trackpad") == nil)
@@ -484,6 +491,7 @@ enum Diagnostics {
         precondition(TemperatureReader.visibleKeys(in: ["CPU": 46.5, "电池": 31.1, "GPU": 0]) == ["CPU", "电池"])
         precondition(TemperatureReader.visibleKeys(in: ["CPU": .nan, "GPU": 130]) == [])
         DeviceTabCheck.run()
+        HardwareCheck.run()
         WiFiLabCheck.run()
         PondListenerCheck.run()
         WindowLabCheck.run()
@@ -573,44 +581,43 @@ enum Diagnostics {
         for light in [true, false] {
             model.light = light
             let theme = light ? "day" : "night"
-            for page in 0...4 {
+            for page in [AppPage.battery, AppPage.hardware, AppPage.keyboard, AppPage.activity, AppPage.widgets, AppPage.clipboard, AppPage.lab] {
                 render(Dashboard(model: model, page: .constant(page), pondTab: .constant(0)), "\(theme)-\(page)")
             }
-            render(Dashboard(model: model, page: .constant(6), pondTab: .constant(0)), "\(theme)-insights")
+            render(Dashboard(model: model, page: .constant(AppPage.activity), pondTab: .constant(0)), "\(theme)-insights")
             let savedHistory = model.history
             let savedPinned = model.pinned
             model.history = [
                 "https://github.com/cykx-ok/caiyu-mac/releases/latest",
-                "菜鱼 Mac 小助手：键盘鱼塘、网络状态、应用时长与更顺手的桌面组件。",
+                "菜鱼 Mac 小助手：硬件与内核、键盘记录、网络状态、应用时长与更顺手的桌面组件。",
                 "swiftc -O -parse-as-library Sources/*.swift -o build/Caiyu",
                 "今天下午三点开产品评审会，记得带上最新截图。",
                 "brew install --cask caiyu-assistant",
             ]
             model.pinned = ["swiftc -O -parse-as-library Sources/*.swift -o build/Caiyu"]
-            render(Dashboard(model: model, page: .constant(1), pondTab: .constant(0)), "\(theme)-clipboard")
+            render(Dashboard(model: model, page: .constant(AppPage.clipboard), pondTab: .constant(0)), "\(theme)-clipboard")
             model.history = savedHistory
             model.pinned = savedPinned
             model.pond.preview(PondLog())
-            render(Dashboard(model: model, page: .constant(5), pondTab: .constant(0)), "\(theme)-5")
+            render(Dashboard(model: model, page: .constant(AppPage.keyboard), pondTab: .constant(0)), "\(theme)-keyboard")
             model.pond.preview(pond)
             for tab in 0...4 {
                 model.pondTab = tab
-                render(Dashboard(model: model, page: .constant(5), pondTab: .constant(tab)), "\(theme)-\(6 + tab)")
+                render(Dashboard(model: model, page: .constant(AppPage.keyboard), pondTab: .constant(tab)), "\(theme)-\(6 + tab)")
             }
             let initialLayout = model.keyboardLayout
             model.keyboardLayout = 1
-            render(Dashboard(model: model, page: .constant(5), pondTab: .constant(1)), "\(theme)-\(6 + 5)")
+            render(Dashboard(model: model, page: .constant(AppPage.keyboard), pondTab: .constant(1)), "\(theme)-\(6 + 5)")
             model.keyboardLayout = initialLayout
             model.pondTab = 0
-            render(AquariumView(model: model, pond: model.pond), "\(theme)-aquarium")
             render(ResourceCard(model: model), "\(theme)-widget-resource")
             render(NetworkCard(model: model), "\(theme)-widget-network")
             render(BatteryCard(model: model), "\(theme)-widget-battery")
             render(ScreenCard(model: model), "\(theme)-widget-screen")
             let demoDate = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 9, minute: 41))!
             render(ClockWidget(model: model, fixedDate: demoDate), "\(theme)-widget-clock")
-            render(Dashboard(model: model, page: .constant(2), pondTab: .constant(0)), "\(theme)-widgets")
-            render(Dashboard(model: model, page: .constant(0), pondTab: .constant(0), startSettings: true), "\(theme)-settings")
+            render(Dashboard(model: model, page: .constant(AppPage.widgets), pondTab: .constant(0)), "\(theme)-widgets")
+            render(Dashboard(model: model, page: .constant(AppPage.battery), pondTab: .constant(0), startSettings: true), "\(theme)-settings")
             render(PondScene(light: light, stage: 6).frame(width: 236, height: 144).background(model.background), "\(theme)-scene")
             render(VStack {
                 HStack { Art.fish.resizable().scaledToFit().frame(width: 90); Art.current.resizable().frame(width: 90, height: 30) }

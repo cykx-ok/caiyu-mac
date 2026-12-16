@@ -107,7 +107,7 @@ struct PondWidget: View {
             }
             .overlay {
                 if desktopInteraction {
-                    PondWidgetDragRegion().help("拖动鱼塘图案移动桌面卡").accessibilityHidden(true)
+                    PondWidgetDragRegion().help("拖动键盘记录图案移动桌面卡").accessibilityHidden(true)
                 }
             }
             .accessibilityHidden(true)
@@ -122,7 +122,7 @@ struct PondWidget: View {
                         } else {
                             Button(action: open) { Label("热力图", systemImage: "keyboard") }
                                 .buttonStyle(PondActionStyle(model: model))
-                                .help("打开鱼塘的今日热力图")
+                                .help("打开键盘记录的今日热力图")
                                 .accessibilityLabel("查看今日热力图")
                                 .accessibilityIdentifier("pond.widget.today-heatmap")
                         }
@@ -189,7 +189,7 @@ struct PondWidgetOpenButton: NSViewRepresentable {
         button.controlSize = .small
         button.image = NSImage(systemSymbolName: "keyboard", accessibilityDescription: nil)
         button.imagePosition = .imageLeading
-        button.toolTip = "打开鱼塘的今日热力图"
+        button.toolTip = "打开键盘记录的今日热力图"
         button.setAccessibilityLabel("查看今日热力图")
         button.setAccessibilityIdentifier("pond.widget.today-heatmap")
         button.target = button

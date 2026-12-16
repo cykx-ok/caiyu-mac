@@ -33,12 +33,15 @@ struct Dashboard: View {
 
     static let baseHeight: CGFloat = 456
     static let pondHeight: CGFloat = 608
+    static let hardwareHeight: CGFloat = 596
     static func size(for page: Int) -> NSSize {
         let height: CGFloat
         switch page {
-        case 5: height = pondHeight
-        case 2: height = 560
-        case 6, 7: height = 584
+        case AppPage.keyboard: height = pondHeight
+        case AppPage.hardware: height = hardwareHeight
+        case AppPage.widgets: height = 560
+        case AppPage.activity, AppPage.lab: height = 584
+        case AppPage.battery: height = 512
         default: height = baseHeight
         }
         return NSSize(width: 396, height: height + 40)
@@ -57,13 +60,12 @@ struct Dashboard: View {
                 AppTabBar(model: model, page: $page)
                 Group {
                     switch page {
-                    case 1: clipboard
-                    case 2: WidgetCenterView(model: model)
-                    case 3: FanView(model: model, fan: model.fan)
-                    case 4: TemperatureView(model: model)
-                    case 5: PondView(model: model, pond: model.pond, tab: $pondTab)
-                    case 6: MacInsightsView(model: model)
-                    case 7: LabView(model: model)
+                    case AppPage.clipboard: clipboard
+                    case AppPage.widgets: WidgetCenterView(model: model)
+                    case AppPage.hardware: HardwareView(model: model)
+                    case AppPage.keyboard: PondView(model: model, pond: model.pond, tab: $pondTab)
+                    case AppPage.activity: MacInsightsView(model: model)
+                    case AppPage.lab: LabView(model: model)
                     default: battery
                     }
                 }
@@ -78,17 +80,17 @@ struct Dashboard: View {
         .environment(\.colorScheme, model.light ? .light : .dark)
         .animation(reduced ? nil : .easeOut(duration: 0.18), value: page)
         .animation(reduced ? nil : .easeOut(duration: 0.2), value: showSettings)
-        .onReceive(model.openPond) { page = 5; showSettings = false }
-        .onReceive(model.openInsights) { page = 6; showSettings = false }
-        .onReceive(model.openClipboard) { page = 1; showSettings = false }
-        .onReceive(model.openLab) { page = 7; showSettings = false }
+        .onReceive(model.openPond) { page = AppPage.keyboard; showSettings = false }
+        .onReceive(model.openInsights) { page = AppPage.activity; showSettings = false }
+        .onReceive(model.openClipboard) { page = AppPage.clipboard; showSettings = false }
+        .onReceive(model.openLab) { page = AppPage.lab; showSettings = false }
     }
 
     private var header: some View {
         HStack(spacing: 10) {
             ZStack {
                 RoundedRectangle(cornerRadius: 11, style: .continuous).fill(model.mint.opacity(model.light ? 0.12 : 0.15))
-                if page == 5 && !showSettings {
+                if page == AppPage.keyboard && !showSettings {
                     Image(systemName: "keyboard").font(.system(size: 16, weight: .semibold)).foregroundColor(model.mint)
                 } else { Art.fish.resizable().scaledToFit().frame(width: 28) }
             }
@@ -97,8 +99,7 @@ struct Dashboard: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(showSettings ? "设置" : "菜鱼 Mac 小助手")
                     .font(.system(size: 19, weight: .bold, design: .rounded))
-                Text(showSettings ? "偏好、组件与数据" : "本地运行 · 数据留在本机")
-                    .font(.system(size: 10)).foregroundColor(model.muted)
+                Text(showSettings ? "偏好、组件与数据" : "本地运行 · 数据留在本机")                    .font(.system(size: 10)).foregroundColor(model.muted)
             }
             Spacer()
             HeaderIconButton(model: model, icon: showSettings ? "chevron.left" : "gearshape", active: showSettings, help: showSettings ? "返回" : "设置") {
@@ -189,13 +190,15 @@ struct Dashboard: View {
                     Text("适配器功率").font(.system(size: 10, weight: .medium)).foregroundColor(model.muted)
                     Text(model.battery.adapter.map { "\($0) W" } ?? "—").font(.system(size: 17, weight: .bold, design: .rounded))
                         .foregroundColor(model.apricot).monospacedDigit()
-                    Text(model.battery.adapter == nil ? "未报告适配器" : "额定功率，不是实时输入")
+                    Text(model.battery.adapter == nil ? "未报告适配器" : "额定/协商上限，非实时输入")
                         .font(.system(size: 10)).foregroundColor(model.muted).lineLimit(1).minimumScaleFactor(0.8)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             }
             .caiyuCard(model, radius: 20, padding: 15)
+
+            batteryPowerCard
 
             VStack(alignment: .leading, spacing: 7) {
                 Text("充电上限").font(.system(size: 13, weight: .semibold, design: .rounded))
@@ -233,6 +236,58 @@ struct Dashboard: View {
         .padding(.bottom, 4)
         }
         .scrollIndicators(.visible)
+    }
+
+    private var batteryPowerCard: some View {
+        let battery = model.battery
+        let systemHealth = model.power.health
+        let health = systemHealth != "—" ? systemHealth : battery.healthPercent.map { "\($0)%" } ?? "—"
+        let healthValue = Double(health.replacingOccurrences(of: "%", with: ""))
+        let healthFraction = (healthValue.map { min(1, max(0, $0 / 100)) }) ?? 0
+        let charging = battery.isCharging
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 5) {
+                Label("充电与电池寿命", systemImage: "bolt.batteryblock").font(.system(size: 13, weight: .semibold, design: .rounded))
+                Spacer(minLength: 3)
+                StatusChip(text: battery.flow, icon: charging ? "bolt.fill" : "battery.75", color: charging ? model.mint : model.apricot)
+            }
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("电池净功率").font(.system(size: 10, weight: .medium)).foregroundColor(model.muted)
+                    Text(battery.powerText).font(.system(size: 19, weight: .bold, design: .rounded)).foregroundColor(model.mint).monospacedDigit()
+                    Text(battery.watts == nil ? "功率不可用" : battery.watts == 0 ? "净功率 0 W" : charging ? "进入电池" : "流出电池")
+                        .font(.system(size: 10)).foregroundColor(model.muted)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(battery.estimateLabel).font(.system(size: 10, weight: .medium)).foregroundColor(model.muted)
+                    Text(battery.estimateText).font(.system(size: 16, weight: .semibold, design: .rounded)).foregroundColor(model.apricot)
+                        .lineLimit(1).minimumScaleFactor(0.72).monospacedDigit()
+                    Text("按容量与电流粗估").font(.system(size: 10)).foregroundColor(model.muted)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("电池健康度").font(.system(size: 11, weight: .medium))
+                    Spacer(minLength: 4)
+                    Text("\(health) · \(battery.capacityText)").font(.system(size: 11, weight: .semibold)).monospacedDigit().foregroundColor(model.mint)
+                        .lineLimit(1).minimumScaleFactor(0.75)
+                }
+                GeometryReader { geometry in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(model.muted.opacity(0.14))
+                        Capsule().fill(model.accent).frame(width: geometry.size.width * healthFraction)
+                    }
+                }
+                .frame(height: 5)
+                .accessibilityHidden(true)
+            }
+            Text("净功率 = 电池电压 × 电流；适配器 \(battery.adapterDetail)。macOS 不公开墙插实时输入功率，因此不把额定或协商值当作实时功耗。")
+                .font(.system(size: 10.5)).foregroundColor(model.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .caiyuCard(model, radius: 16, padding: 12, shadow: false)
     }
 
     private var batteryTip: some View {

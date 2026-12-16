@@ -187,14 +187,13 @@ struct AppTabBar: View {
     }
 
     static let tabs = [
-        Tab(id: 0, title: "电池", icon: "battery.75"),
-        Tab(id: 1, title: "剪贴板", icon: "doc.on.clipboard"),
-        Tab(id: 2, title: "组件", icon: "square.grid.2x2"),
-        Tab(id: 3, title: "风扇", icon: "fanblades"),
-        Tab(id: 4, title: "温度", icon: "thermometer.medium"),
-        Tab(id: 5, title: "鱼塘", icon: "fish"),
-        Tab(id: 6, title: "状态", icon: "waveform.path.ecg"),
-        Tab(id: 7, title: "实验室", icon: "flask"),
+        Tab(id: AppPage.battery, title: "电池", icon: "battery.75"),
+        Tab(id: AppPage.hardware, title: "硬件", icon: "cpu"),
+        Tab(id: AppPage.keyboard, title: "键盘记录", icon: "keyboard"),
+        Tab(id: AppPage.activity, title: "活动", icon: "waveform.path.ecg"),
+        Tab(id: AppPage.widgets, title: "组件", icon: "square.grid.2x2"),
+        Tab(id: AppPage.clipboard, title: "剪贴板", icon: "doc.on.clipboard"),
+        Tab(id: AppPage.lab, title: "实验室", icon: "flask"),
     ]
 
     @ObservedObject var model: Monitor
@@ -212,7 +211,7 @@ struct AppTabBar: View {
                 } label: {
                     VStack(spacing: 3) {
                         Image(systemName: tab.icon).font(.system(size: 12, weight: .semibold))
-                        Text(tab.title).font(.system(size: 10, weight: .medium))
+                        Text(tab.title).font(.system(size: 10, weight: .medium)).lineLimit(1).minimumScaleFactor(0.68)
                     }
                     .frame(maxWidth: .infinity)
                     .frame(height: 40)

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 小面积的星海签名；只有独立鱼缸会展开环境。固定文字不随水纹移动。
+/// 小面积的星海签名；键盘记录页保留一条轻游小鱼，桌面不再展开独立鱼缸。固定文字不随水纹移动。
 struct PondScene: View {
     let light: Bool
     let stage: Int
@@ -95,45 +95,5 @@ struct PondScene: View {
                 }
             }
         }
-    }
-}
-
-struct AquariumView: View {
-    @ObservedObject var model: Monitor
-    @ObservedObject var pond: Pond
-
-    var body: some View {
-        let log = pond.log
-        let today = log.data(for: .today)
-        let maxCount = max(1, today.counts.values.max() ?? 1)
-        let companions = today.counts.values.filter { $0 > 0 }.sorted(by: >).prefix(3).map {
-            12 + 14 * CGFloat($0) / CGFloat(maxCount)
-        }
-        VStack(alignment: .leading, spacing: 5) {
-            HStack {
-                Text("桌面鱼缸").font(.system(size: 13, weight: .semibold))
-                Spacer()
-                Text("Lv.\(log.stage + 1) · \(log.zone)").font(.caption.weight(.semibold)).foregroundColor(model.mint)
-            }
-            PondScene(light: model.light, stage: log.stage, companions: companions, paused: model.aquariumOccluded)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background {
-                    RadialGradient(colors: [model.sky.opacity(0.20), model.mint.opacity(0.035)],
-                                   center: .topTrailing, startRadius: 8, endRadius: 235)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                }
-            HStack {
-                Text(PondLog.titles[log.stage]).foregroundColor(model.ink)
-                Spacer()
-                Text(pond.isPreview ? "海域示例" : pond.recordingStatus.title)
-            }.font(.caption.weight(.medium)).foregroundColor(model.muted)
-        }
-        .padding(14).frame(width: 356, height: 206)
-        .background(model.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(model.hairline, lineWidth: 1))
-        .shadow(color: .black.opacity(model.light ? 0.08 : 0.28), radius: 14, x: 0, y: 6)
-        .foregroundColor(model.ink)
-        .environment(\.colorScheme, model.light ? .light : .dark)
-        .allowsHitTesting(false)
     }
 }

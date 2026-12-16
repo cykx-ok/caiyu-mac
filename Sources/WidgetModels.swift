@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 enum WidgetKind: String, CaseIterable, Codable, Hashable {
-    case resources, network, battery, screen, clock, aquarium
+    case resources, network, battery, screen, clock
 
     var title: String {
         switch self {
@@ -11,7 +11,6 @@ enum WidgetKind: String, CaseIterable, Codable, Hashable {
         case .battery: return "电池"
         case .screen: return "屏幕"
         case .clock: return "时钟"
-        case .aquarium: return "桌面鱼缸"
         }
     }
 
@@ -22,7 +21,6 @@ enum WidgetKind: String, CaseIterable, Codable, Hashable {
         case .battery: return "电量、电池净功率与适配器功率"
         case .screen: return "屏幕亮度、刷新率与今日活跃时长"
         case .clock: return "大号时间、日期问候与今日进度"
-        case .aquarium: return "会游动的小鱼、水草和气泡（可选）"
         }
     }
 
@@ -33,7 +31,6 @@ enum WidgetKind: String, CaseIterable, Codable, Hashable {
         case .battery: return "battery.75"
         case .screen: return "display"
         case .clock: return "clock"
-        case .aquarium: return "fish"
         }
     }
 
@@ -44,17 +41,16 @@ enum WidgetKind: String, CaseIterable, Codable, Hashable {
         case .battery: return NSSize(width: 356, height: 148)
         case .screen: return NSSize(width: 356, height: 148)
         case .clock: return NSSize(width: 356, height: 124)
-        case .aquarium: return NSSize(width: 356, height: 206)
         }
     }
 
-    /// Right column holds the system-monitoring cards; left column holds the ambience cards.
+    /// Right column holds the system-monitoring cards; left column holds ambience cards.
     var column: Int { ["resources", "network", "battery"].contains(rawValue) ? 0 : 1 }
     var row: Int {
         switch self {
         case .resources, .screen: return 0
         case .network, .clock: return 1
-        case .battery, .aquarium: return 2
+        case .battery: return 2
         }
     }
 }
@@ -76,22 +72,47 @@ struct WidgetSettings: Codable, Equatable {
 }
 
 enum WidgetStore {
-    static let storage = "desktopWidgets.v2"
+    static let storage = "desktopWidgets.v3"
+    static let legacyV2 = "desktopWidgets.v2"
     static let framePrefix = "caiyu.widget.frame.v2."
     private static let legacyKeys = ["card", "clockWidget", "aquarium", "pondWidget"]
+    private struct LegacyV2: Codable {
+        var enabled: [String]
+        var resourceFooter: Bool?
+        var networkUpload: Bool?
+        var batteryDetails: Bool?
+        var screenActivity: Bool?
+        var clockGreeting: Bool?
+    }
 
-    /// Loads the new archive or migrates once from the old per-widget booleans.
-    /// The retired keyboard Pond widget is never mapped into the new set, and its
-    /// old preference is explicitly cleared so a later upgrade cannot revive it.
+    /// Loads v3, drops the retired desktop aquarium from 0.6's v2 archive
+    /// while preserving remaining cards/options, or migrates the old v1 booleans.
     static func loadOrMigrate(_ defaults: UserDefaults) -> WidgetSettings {
         if let data = defaults.data(forKey: storage),
            let decoded = try? JSONDecoder().decode(WidgetSettings.self, from: data) {
-            if defaults.object(forKey: "pondWidget") as? Bool != false { defaults.set(false, forKey: "pondWidget") }
+            cleanRetired(defaults)
             return decoded
+        }
+        if let data = defaults.data(forKey: legacyV2) {
+            if let legacy = try? JSONDecoder().decode(LegacyV2.self, from: data) {
+                var result = WidgetSettings(enabled: Set(legacy.enabled.compactMap(WidgetKind.init(rawValue:))))
+                if let value = legacy.resourceFooter { result.resourceFooter = value }
+                if let value = legacy.networkUpload { result.networkUpload = value }
+                if let value = legacy.batteryDetails { result.batteryDetails = value }
+                if let value = legacy.screenActivity { result.screenActivity = value }
+                if let value = legacy.clockGreeting { result.clockGreeting = value }
+                save(result, to: defaults)
+                return result
+            }
         }
         let migrated = migrate(defaults)
         save(migrated, to: defaults)
         return migrated
+    }
+
+    private static func cleanRetired(_ defaults: UserDefaults) {
+        defaults.set(false, forKey: "pondWidget")
+        defaults.set(false, forKey: "aquarium")
     }
 
     static func migrate(_ defaults: UserDefaults) -> WidgetSettings {
@@ -100,16 +121,16 @@ enum WidgetStore {
         if hadLegacy {
             if defaults.object(forKey: "card") as? Bool ?? true { result.enabled.insert(.resources) }
             if defaults.object(forKey: "clockWidget") as? Bool ?? true { result.enabled.insert(.clock) }
-            if defaults.object(forKey: "aquarium") as? Bool == true { result.enabled.insert(.aquarium) }
         }
-        // Keyboard statistics live in the Pond page only; never re-enable the old card.
-        defaults.set(false, forKey: "pondWidget")
+        // Keyboard statistics live in the keyboard log page; neither the old Pond
+        // card nor the retired desktop aquarium can come back from legacy keys.
+        cleanRetired(defaults)
         return result
     }
 
     static func save(_ settings: WidgetSettings, to defaults: UserDefaults) {
         if let data = try? JSONEncoder().encode(settings) { defaults.set(data, forKey: storage) }
-        defaults.set(false, forKey: "pondWidget")
+        cleanRetired(defaults)
     }
 
     static func storedFrame(for kind: WidgetKind, defaults: UserDefaults) -> CGRect? {
@@ -125,7 +146,7 @@ enum WidgetStore {
     }
 
     private static func legacyFrame(for kind: WidgetKind, defaults: UserDefaults) -> CGRect? {
-        let names: [WidgetKind: String] = [.resources: "CaiyuResources", .aquarium: "CaiyuAquarium", .clock: "CaiyuClockWidget"]
+        let names: [WidgetKind: String] = [.resources: "CaiyuResources", .clock: "CaiyuClockWidget"]
         guard let name = names[kind], let raw = defaults.string(forKey: "NSWindow Frame \(name)") else { return nil }
         let parts = raw.split(separator: " ").compactMap { Double($0) }
         guard parts.count >= 4, parts[2] > 20, parts[3] > 20 else { return nil }
@@ -134,7 +155,7 @@ enum WidgetStore {
 
     static func resetFrame(for kind: WidgetKind, in defaults: UserDefaults) {
         defaults.removeObject(forKey: framePrefix + kind.rawValue)
-        let names: [WidgetKind: String] = [.resources: "CaiyuResources", .aquarium: "CaiyuAquarium", .clock: "CaiyuClockWidget"]
+        let names: [WidgetKind: String] = [.resources: "CaiyuResources", .clock: "CaiyuClockWidget"]
         if let name = names[kind] { defaults.removeObject(forKey: "NSWindow Frame \(name)") }
     }
 
@@ -159,7 +180,7 @@ enum WidgetTemplateCatalog {
         WidgetTemplate(id: "focus", title: "专注工作", detail: "系统资源 + 时钟，安静看负载和时间节奏", icon: "scope", kinds: [.resources, .clock]),
         WidgetTemplate(id: "mobile", title: "移动办公", detail: "电池 + 网络 + 时钟，随时知道还能撑多久", icon: "laptopcomputer", kinds: [.battery, .network, .clock]),
         WidgetTemplate(id: "monitor", title: "全面监控", detail: "资源、网络、电池、屏幕与时钟一屏掌握", icon: "gauge.with.needle", kinds: [.resources, .network, .battery, .screen, .clock]),
-        WidgetTemplate(id: "sea", title: "星海桌面", detail: "鱼缸 + 时钟，给桌面留一点放松", icon: "fish", kinds: [.aquarium, .clock]),
+        WidgetTemplate(id: "minimal", title: "极简桌面", detail: "屏幕 + 时钟，给桌面留一点呼吸", icon: "sparkles", kinds: [.screen, .clock]),
     ]
 
     static func filtered(_ query: String) -> [WidgetTemplate] {
@@ -177,7 +198,7 @@ enum WidgetLayout {
     static let margin: CGFloat = 16
     static let spacing: CGFloat = 10
     static let snapThreshold: CGFloat = 22
-    static let columns: [[WidgetKind]] = [[.resources, .network, .battery], [.screen, .clock, .aquarium]]
+    static let columns: [[WidgetKind]] = [[.resources, .network, .battery], [.screen, .clock]]
 
     static func defaultFrame(for kind: WidgetKind, in visible: CGRect) -> CGRect {
         let margin = max(4, min(self.margin, visible.width / 8))
@@ -270,7 +291,7 @@ enum WidgetCenterCheck {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let fresh = WidgetStore.loadOrMigrate(defaults)
-        precondition(fresh.enabled == [.resources, .network, .battery, .screen, .clock] && !fresh.enabled.contains(.aquarium))
+        precondition(fresh.enabled == [.resources, .network, .battery, .screen, .clock] && WidgetKind.allCases.count == 5)
         precondition(defaults.data(forKey: WidgetStore.storage) != nil && defaults.bool(forKey: "pondWidget") == false)
         WidgetStore.saveFrame(resource, for: .resources, defaults: defaults)
         let stored = WidgetStore.loadOrMigrate(defaults)
@@ -279,18 +300,28 @@ enum WidgetCenterCheck {
         precondition(WidgetStore.storedFrame(for: .resources, defaults: defaults) == nil)
         defaults.removePersistentDomain(forName: suite)
 
-        // Upgrade with legacy keys: Today's Pond must not come back, even on later launches.
+        // 0.6's v2 archive may contain the retired aquarium; it is dropped while
+        // remaining cards, options and positions survive.
+        let legacyJSON = #"{"enabled":["resources","clock","aquarium"],"resourceFooter":false,"networkUpload":true,"batteryDetails":false,"screenActivity":true,"clockGreeting":false}"#
+        defaults.set(Data(legacyJSON.utf8), forKey: WidgetStore.legacyV2)
+        let fromV2 = WidgetStore.loadOrMigrate(defaults)
+        precondition(fromV2.enabled == [.resources, .clock])
+        precondition(!fromV2.resourceFooter && !fromV2.batteryDetails && !fromV2.clockGreeting)
+        precondition(defaults.data(forKey: WidgetStore.storage) != nil)
+        defaults.removePersistentDomain(forName: suite)
+
+        // Upgrade with v1 booleans: both retired desk cards must stay gone.
         defaults.set(true, forKey: "card")
         defaults.set(true, forKey: "clockWidget")
-        defaults.set(false, forKey: "aquarium")
+        defaults.set(true, forKey: "aquarium")
         defaults.set(true, forKey: "pondWidget")
         let upgraded = WidgetStore.loadOrMigrate(defaults)
         precondition(upgraded.enabled == [.resources, .clock], "Legacy upgrade keeps chosen cards and does not auto-add new ones")
-        precondition(!upgraded.enabled.contains(.aquarium) && defaults.bool(forKey: "pondWidget") == false)
-        defaults.set(true, forKey: "pondWidget")
+        precondition(defaults.bool(forKey: "pondWidget") == false && defaults.bool(forKey: "aquarium") == false)
+        defaults.set(true, forKey: "aquarium")
         let reloaded = WidgetStore.loadOrMigrate(defaults)
-        precondition(reloaded.enabled == [.resources, .clock] && !reloaded.enabled.contains(.aquarium))
-        precondition(defaults.bool(forKey: "pondWidget") == false)
+        precondition(reloaded.enabled == [.resources, .clock])
+        precondition(defaults.bool(forKey: "aquarium") == false)
 
         // Legacy all-off stays all-off.
         defaults.removePersistentDomain(forName: suite)
@@ -304,11 +335,12 @@ enum WidgetCenterCheck {
         var custom = WidgetSettings.preview
         custom.clockGreeting = false
         custom.networkUpload = false
-        custom.enabled = [.clock, .aquarium]
+        custom.enabled = [.clock, .screen]
         custom.add(WidgetTemplateCatalog.all.first { $0.id == "focus" }!.kinds)
-        precondition(custom.enabled == [.clock, .aquarium, .resources])
+        precondition(custom.enabled == [.clock, .screen, .resources])
         precondition(custom.clockGreeting == false && custom.networkUpload == false)
         precondition(WidgetTemplateCatalog.filtered("电池").contains { $0.id == "mobile" })
+        precondition(WidgetTemplateCatalog.filtered("时钟").contains { $0.id == "minimal" })
         precondition(WidgetTemplateCatalog.filtered("no-such").isEmpty)
 
         let model = Monitor(preview: true)
@@ -316,8 +348,8 @@ enum WidgetCenterCheck {
         model.setWidget(.network, false)
         precondition(!model.isWidgetOn(.network))
         model.setWidget(.network, true)
-        model.applyTemplate(WidgetTemplateCatalog.all.first { $0.id == "sea" }!)
-        precondition(model.isWidgetOn(.aquarium) && model.isWidgetOn(.clock) && model.isWidgetOn(.resources))
-        print("Widget center checks passed: migration disables old Pond, fresh defaults, templates are additive, snap/clamp/multi-screen, option bindings")
+        model.applyTemplate(WidgetTemplateCatalog.all.first { $0.id == "minimal" }!)
+        precondition(model.isWidgetOn(.screen) && model.isWidgetOn(.clock))
+        print("Widget center checks passed: v2/v1 migration drops retired cards, fresh defaults, additive templates, snap/clamp/multi-screen")
     }
 }

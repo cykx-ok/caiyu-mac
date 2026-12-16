@@ -19,13 +19,13 @@ enum PondWorkstationPreview {
         let sample = PondLog.workspaceSample(now: date)
         model.pond.preview(sample)
         model.popoverVisible = true
-        model.page = 5
+        model.page = AppPage.keyboard
         let audit = CommandLine.arguments.contains("--pond-ui-check") ? PondPreviewAuditProbe() : nil
         if audit != nil { model.pondTab = 1 }
         NSApp.setActivationPolicy(.regular)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 438, height: 670),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.title = "菜鱼 · 键盘工作台预览"
+        window.title = "菜鱼 · 键盘记录预览"
         window.titlebarAppearsTransparent = false
         window.isReleasedWhenClosed = false
         window.contentMinSize = NSSize(width: 300, height: 405)
@@ -87,7 +87,7 @@ private struct PondPreviewDashboard: View {
                 } label: { Label("试用选项", systemImage: "slider.horizontal.3") }
                 .menuStyle(.borderlessButton).fixedSize()
             }
-            Text("合成样本 · 不读取你的鱼塘或剪贴板，不请求权限。")
+            Text("合成样本 · 不读取你的键盘记录或剪贴板，不请求权限。")
                 .font(.caption2).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
         }
         .onChange(of: empty) { model.pond.preview($0 ? PondLog() : sample) }

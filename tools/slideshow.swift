@@ -14,18 +14,18 @@ struct Slide {
 let root = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "build"
 let output = CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : "screenshots/demo.gif"
 let general: [Slide] = [
-    Slide(file: "night-insights.png", caption: "电脑状态 · 网络吞吐与本机活动", width: 520),
+    Slide(file: "night-insights.png", caption: "活动 · 网络吞吐与本机活动", width: 520),
     Slide(file: "day-0.png", caption: "电池 · 健康度与养护建议", width: 520),
     Slide(file: "day-clipboard.png", caption: "剪贴板 · 置顶、搜索与一键复制", width: 520),
-    Slide(file: "day-2.png", caption: "组件 · 四个桌面小组件", width: 520),
+    Slide(file: "day-2.png", caption: "组件 · 五张桌面卡片", width: 520),
     Slide(file: "day-widget-resource.png", caption: "系统资源卡片", width: 468),
     Slide(file: "day-widget-network.png", caption: "网络卡片 · 实时上下行", width: 468),
     Slide(file: "day-widget-battery.png", caption: "电池卡片 · 净功率与适配器功率", width: 468),
+    Slide(file: "day-widget-screen.png", caption: "屏幕卡片 · 亮度与刷新率", width: 468),
     Slide(file: "day-widget-clock.png", caption: "桌面时钟 · 问候与今日进度", width: 468),
-    Slide(file: "day-aquarium.png", caption: "桌面鱼缸 · 会游动的小鱼", width: 468),
-    Slide(file: "day-3.png", caption: "风扇 · 转速趋势、预设与临时加速", width: 520),
+    Slide(file: "day-1.png", caption: "硬件 · 内核、负载与逐核状态", width: 520),
     Slide(file: "day-4.png", caption: "温度 · 机内传感器", width: 520),
-    Slide(file: "night-6.png", caption: "鱼塘 · 深海主题", width: 520),
+    Slide(file: "night-2.png", caption: "键盘记录 · 深海主题", width: 520),
     Slide(file: "day-7.png", caption: "热力图 · Mac / Windows 键盘布局", width: 520),
     Slide(file: "day-9.png", caption: "图鉴 · 14 种鱼", width: 520),
 ]
@@ -33,7 +33,7 @@ let slides: [Slide]
 switch CommandLine.arguments.dropFirst(3).first {
 case "pond":
     slides = [
-        Slide(file: "night-6.png", caption: "键盘鱼塘 · 回顾累计记录", width: 520),
+        Slide(file: "night-2.png", caption: "键盘记录 · 回顾累计记录", width: 520),
         Slide(file: "day-7.png", caption: "Mac 键盘 · 查看各键分布", width: 520),
         Slide(file: "night-11.png", caption: "Windows 布局 · 切换修饰键", width: 520),
         Slide(file: "day-8.png", caption: "成就 · 自然解锁", width: 520),
@@ -51,18 +51,18 @@ case "insights":
     ]
 case "current":
     slides = [
-        Slide(file: "sea-device.png", caption: "状态 · 逐核负载、亮度时间流与帧率测试", width: 500),
+        Slide(file: "sea-hardware-kernel.png", caption: "硬件 · 内核态、P/E 逐核与负载", width: 500),
+        Slide(file: "sea-hardware-screen.png", caption: "屏幕 · 实时帧率与亮度时间流", width: 500),
+        Slide(file: "sea-hardware-clicks.png", caption: "点击 · 今日、会话与近 7 天左右键", width: 500),
+        Slide(file: "sea-battery.png", caption: "电池 · 健康度、净功率与预计时间", width: 500),
         Slide(file: "sea-lab-wifi.png", caption: "实验室 · Wi‑Fi 测点与距离粗估", width: 500),
         Slide(file: "sea-lab-windows.png", caption: "实验室 · 窗口标签管理", width: 500),
         Slide(file: "sea-lab-screenshot.png", caption: "实验室 · 截图钉桌面与本机 OCR", width: 500),
-        Slide(file: "sea-widgets-center.png", caption: "组件中心 · 原生预览与模板", width: 500),
+        Slide(file: "sea-widgets-center.png", caption: "组件中心 · 原生预览与探索模板", width: 500),
         Slide(file: "sea-widget-battery.png", caption: "电池卡片 · 电池净功率 / 适配器功率", width: 468),
-        Slide(file: "sea-insights.png", caption: "今日 · 活跃时段与开屏次数", width: 500),
-        Slide(file: "day-apps.png", caption: "应用 · 前台用时与切换排行", width: 500),
-        Slide(file: "sea-network.png", caption: "网络 · 实时网速与流量变化", width: 500),
+        Slide(file: "sea-insights.png", caption: "活动 · 活跃时段与开屏次数", width: 500),
         Slide(file: "sea-276-heatmap.png", caption: "键盘热力图 · 窄屏 Mac 布局", width: 470),
-        Slide(file: "day-356-overview.png", caption: "鱼塘 · 累计成长与今日统计", width: 470),
-        Slide(file: "sea-356-collection.png", caption: "海洋图鉴 · 14 种原创鱼类", width: 470),
+        Slide(file: "sea-356-overview.png", caption: "键盘记录 · 累计成长与今日统计", width: 470),
     ]
 default: slides = general
 }

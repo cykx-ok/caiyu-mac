@@ -229,8 +229,6 @@ struct WidgetPreviewCard: View {
             ScreenCard(model: model)
         case .clock:
             ClockWidget(model: model, fixedDate: model.pond.isPreview ? model.activityDate : nil)
-        case .aquarium:
-            AquariumView(model: model, pond: model.pond).frame(width: 356, height: 206)
         }
     }
 }

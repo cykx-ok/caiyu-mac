@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// 设置页：通用开关、桌面组件和鱼塘备份都收在这里，避免占用首页标签。
+/// 设置页：通用开关、桌面组件和键盘记录备份都收在这里，避免占用首页标签。
 struct SettingsView: View {
     @ObservedObject var model: Monitor
     @ObservedObject private var pond: Pond
@@ -70,7 +70,7 @@ struct SettingsView: View {
                     }
                     settingRow("chart.xyaxis.line", "保存网络历史", "按日记录流量、上下行峰值和路径断连，保留 30 天", isOn: $model.trackingNetwork)
                     settingRow("wifi", "断网时通知", "网络路径从可用变为不可用时提醒；默认关闭", isOn: $model.networkAlerts)
-                    Text("活动与键盘鱼塘分开保存。仅本机保留前台应用名称、标识和时长等汇总；不读窗口标题、网页地址或输入内容，也不主动探测外网。断网提醒需允许系统通知。")
+                    Text("活动与键盘记录分开保存。仅本机保留前台应用名称、标识和时长等汇总；不读窗口标题、网页地址或输入内容，也不主动探测外网。断网提醒需允许系统通知。")
                         .font(.system(size: 12)).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
                     if !model.networkAlertMessage.isEmpty {
                         Text(model.networkAlertMessage).font(.system(size: 12)).foregroundColor(model.pondWarmInk)
@@ -103,17 +103,16 @@ struct SettingsView: View {
                     settingRow("battery.75", "电池", "电量、电池净功率与适配器功率", isOn: model.binding(for: .battery))
                     settingRow("display", "屏幕", "亮度、刷新率与今日活跃时长", isOn: model.binding(for: .screen))
                     settingRow("clock", "时钟", "大号时间、日期问候与今日进度", isOn: model.binding(for: .clock))
-                    settingRow("fish", "桌面鱼缸（可选）", "让小鱼在桌面上慢慢游", isOn: model.binding(for: .aquarium))
-                    Text("更细的卡片选项、原生预览和模板在「组件」页管理；键盘统计只留在鱼塘页。")
+                    Text("更细的卡片选项、原生预览和模板在「组件」页管理；键盘统计只在键盘记录页。")
                         .font(.system(size: 11)).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
                 }
-                section("鱼塘数据") {
+                section("键盘记录数据") {
                     if let issue = pond.storageIssue {
                         Text(issue).font(.system(size: 10.5)).foregroundColor(model.pondWarmInk)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if pond.recoveryArchive != nil {
-                        Button("另存受保护的鱼塘原档…") { prepareExport(.pondOriginal) }
+                        Button("另存受保护的键盘记录原档…") { prepareExport(.pondOriginal) }
                             .controlSize(.small)
                     }
                     Text("备份只含键位计数、时段汇总和解锁记录，不含输入内容。恢复时与现有记录合并。")
@@ -124,7 +123,7 @@ struct SettingsView: View {
                         Spacer()
                     }.controlSize(.small)
                     Divider()
-                    Button(role: .destructive) { confirmReset = true } label: { Label("清空鱼塘记录…", systemImage: "trash") }
+                    Button(role: .destructive) { confirmReset = true } label: { Label("清空键盘记录…", systemImage: "trash") }
                         .buttonStyle(.link).font(.caption).disabled(model.pond.isPreview)
                     Text("清空会暂停统计并重置等级与解锁记录；可以先导出备份。")
                         .font(.caption2).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
@@ -141,13 +140,13 @@ struct SettingsView: View {
             }
         }
         .scrollIndicators(.visible)
-        .alert("清空鱼塘记录？", isPresented: $confirmReset) {
+        .alert("清空键盘记录？", isPresented: $confirmReset) {
             Button("取消", role: .cancel) {}
             Button("清空并暂停", role: .destructive) {
                 model.pond.reset()
-                backupMessage = "鱼塘记录已清空，统计已暂停。"
+                backupMessage = "键盘记录已清空，统计已暂停。"
             }
-        } message: { Text("将删除本机键位统计、经验、解锁记录和受保护的鱼塘原档，不能撤销。已导出的文件不受影响。") }
+        } message: { Text("将删除本机键位统计、经验、解锁记录和受保护的键盘记录原档，不能撤销。已导出的文件不受影响。") }
         .alert("清除本机活动与网络数据？", isPresented: $confirmClearActivity) {
             Button("取消", role: .cancel) {}
             Button("确认清除", role: .destructive) {
@@ -156,7 +155,7 @@ struct SettingsView: View {
                 activityMessage = "应用活动与网络统计已清除。"
             }
         } message: {
-            Text("将永久删除本机全部应用与屏幕统计、工作标记、网络历史、实时曲线和受保护的活动原档。此操作不可撤销，请先另存需要的原档。键盘鱼塘和已导出的文件不受影响。清除后按当前开关重新记录。")
+            Text("将永久删除本机全部应用与屏幕统计、工作标记、网络历史、实时曲线和受保护的活动原档。此操作不可撤销，请先另存需要的原档。键盘记录和已导出的文件不受影响。清除后按当前开关重新记录。")
         }
         .onAppear { model.refreshLaunchAtLogin() }
         .fileExporter(isPresented: Binding(get: { exportDocument != nil }, set: { if !$0 { exportDocument = nil } }),

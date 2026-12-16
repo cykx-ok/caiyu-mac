@@ -11,6 +11,8 @@ struct BatteryReading: Equatable {
     var minutes: Int?
     var external: Bool?
     var charging: Bool?
+    var adapterVoltage: Int? = nil
+    var adapterCurrent: Int? = nil
     var watts: Double? {
         guard let voltage, let current else { return nil }
         return Double(voltage) * Double(current) / 1_000_000
@@ -20,6 +22,60 @@ struct BatteryReading: Equatable {
         return watts == 0 ? "电池净功率" : watts > 0 ? "充入电池" : "电池放电"
     }
     var powerText: String { watts.map { String(format: "%.1f W", abs($0)) } ?? "—" }
+    /// macOS 不公开墙插实时输入功率；适配器协商值只是上限，不能当作实际功耗。
+    var adapterNegotiatedWatts: Double? {
+        guard let adapterVoltage, let adapterCurrent,
+              (5_000...30_000).contains(adapterVoltage), (100...10_000).contains(adapterCurrent) else { return nil }
+        return Double(adapterVoltage) * Double(adapterCurrent) / 1_000_000
+    }
+    var adapterDetail: String {
+        if let adapter {
+            if let negotiated = adapterNegotiatedWatts, abs(negotiated - Double(adapter)) <= 4 {
+                return "额定 \(adapter) W · 协商约 \(String(format: "%.0f", negotiated)) W"
+            }
+            return "额定 \(adapter) W · 非实时输入"
+        }
+        return "未报告适配器"
+    }
+    var healthPercent: Int? {
+        guard let capacity, let design, capacity > 0, design > 0 else { return nil }
+        let ratio = Double(capacity) / Double(design)
+        guard (0.3...1.25).contains(ratio) else { return nil }
+        return Int((ratio * 100).rounded())
+    }
+    var capacityText: String {
+        guard let capacity, let design else { return "—" }
+        return "\(capacity) / \(design) mAh"
+    }
+    var isCharging: Bool {
+        if let charging { return charging }
+        return external == true && (watts ?? 0) > 0.5
+    }
+    /// Uses system TimeRemaining when valid; otherwise a clearly-labelled coarse
+    /// estimate from charge capacity and battery current (mAh ÷ mA).
+    var estimatedSeconds: Int? {
+        if let minutes, minutes > 0 { return minutes * 60 }
+        guard let capacity, capacity > 0, let charge, (1...99).contains(charge),
+              let current, abs(current) >= 50 else { return nil }
+        if isCharging, current > 0 {
+            let remaining = Double(capacity) * Double(100 - charge) / 100
+            return Int((remaining / Double(current) * 3600).rounded())
+        }
+        if !isCharging, current < 0 {
+            let remaining = Double(capacity) * Double(charge) / 100
+            return Int((remaining / Double(-current) * 3600).rounded())
+        }
+        return nil
+    }
+    var estimateLabel: String { isCharging ? "预计充满" : "预计续航" }
+    var estimateText: String {
+        guard let seconds = estimatedSeconds, seconds > 0 else { return isCharging ? "接近充满" : "测算中" }
+        guard seconds <= 72 * 3600 else { return "—" }
+        let hours = seconds / 3600
+        let mins = (seconds % 3600) / 60
+        if hours > 0 { return mins > 0 ? "\(hours) 小时 \(mins) 分" : "\(hours) 小时" }
+        return "\(max(1, mins)) 分钟"
+    }
     static func signed(_ raw: NSNumber?) -> Int? {
         guard let raw else { return nil }
         let value = raw.int64Value
@@ -38,7 +94,10 @@ struct BatteryReading: Equatable {
             return value
         }
         let external = field("ExternalConnected") as? Bool
-        let adapter = (field("AdapterDetails") as? [String: Any])?["Watts"] as? Int
+        let adapterInfo = field("AdapterDetails") as? [String: Any]
+        let adapter = adapterInfo?["Watts"] as? Int
+        let adapterVoltage = adapterInfo?["AdapterVoltage"] as? Int
+        let adapterCurrent = adapterInfo?["Current"] as? Int
         let design = number("DesignCapacity", 500...60_000)
         let capacity = number("AppleRawMaxCapacity", 500...60_000)
         return Self(voltage: number("Voltage", 1_000...40_000),
@@ -46,7 +105,9 @@ struct BatteryReading: Equatable {
                     adapter: external == true && (1...500).contains(adapter ?? 0) ? adapter : nil,
                     capacity: capacity, design: design,
                     charge: number("MaxCapacity", 100...100) == 100 ? number("CurrentCapacity", 0...100) : nil,
-                    minutes: number("TimeRemaining", 1...2880), external: external, charging: field("IsCharging") as? Bool)
+                    minutes: number("TimeRemaining", 1...2880), external: external, charging: field("IsCharging") as? Bool,
+                    adapterVoltage: external == true && (5_000...30_000).contains(adapterVoltage ?? 0) ? adapterVoltage : nil,
+                    adapterCurrent: external == true && (100...10_000).contains(adapterCurrent ?? 0) ? adapterCurrent : nil)
     }
 }
 
@@ -92,24 +153,44 @@ struct CoreSampler {
             return total > 0 && total < 1_000_000 ? Int((100 * busy / total).rounded()) : nil
         }
     }
+    struct Summary: Equatable {
+        var cores: [Int?] = []
+        /// Share of CPU time across all cores, split into kernel (system),
+        /// user (including nice) and idle buckets. Nil until two samples exist.
+        var kernel: Int?
+        var user: Int?
+        var idle: Int?
+    }
     var previous: [Ticks] = []
-    mutating func sample() -> [Int?] {
+    mutating func sample() -> [Int?] { sampleDetailed().cores }
+    mutating func sampleDetailed() -> Summary {
         var count: natural_t = 0
         var list: processor_info_array_t?
         var length: mach_msg_type_number_t = 0
         let host = mach_host_self()
         defer { mach_port_deallocate(mach_task_self_, host) }
         guard host_processor_info(host, PROCESSOR_CPU_LOAD_INFO, &count, &list, &length) == KERN_SUCCESS,
-              let list else { previous = []; return [] }
+              let list else { previous = []; return Summary() }
         defer { vm_deallocate(mach_task_self_, vm_address_t(UInt(bitPattern: list)), vm_size_t(length) * vm_size_t(MemoryLayout<integer_t>.stride)) }
-        guard count > 0, count <= 1024, Int(length) >= Int(count) * Int(CPU_STATE_MAX) else { previous = []; return [] }
+        guard count > 0, count <= 1024, Int(length) >= Int(count) * Int(CPU_STATE_MAX) else { previous = []; return Summary() }
         let rows = (0..<Int(count)).map { cpu -> Ticks in
             func tick(_ index: Int32) -> UInt32 { UInt32(bitPattern: list[cpu * Int(CPU_STATE_MAX) + Int(index)]) }
             return Ticks(user: tick(CPU_STATE_USER), system: tick(CPU_STATE_SYSTEM), idle: tick(CPU_STATE_IDLE), nice: tick(CPU_STATE_NICE))
         }
         defer { previous = rows }
-        guard rows.count == previous.count else { return Array(repeating: nil, count: rows.count) }
-        return zip(rows, previous).map { $0.since($1) }
+        guard rows.count == previous.count else { return Summary(cores: Array(repeating: nil, count: rows.count)) }
+        let cores = zip(rows, previous).map { $0.since($1) }
+        var userTicks = 0.0, systemTicks = 0.0, idleTicks = 0.0, niceTicks = 0.0
+        for (new, old) in zip(rows, previous) {
+            userTicks += Double(new.user &- old.user)
+            systemTicks += Double(new.system &- old.system)
+            idleTicks += Double(new.idle &- old.idle)
+            niceTicks += Double(new.nice &- old.nice)
+        }
+        let total = userTicks + systemTicks + idleTicks + niceTicks
+        guard total > 0, total < 1_000_000 * Double(rows.count) else { return Summary(cores: cores) }
+        func share(_ value: Double) -> Int { Int((100 * value / total).rounded()) }
+        return Summary(cores: cores, kernel: share(systemTicks), user: share(userTicks + niceTicks), idle: share(idleTicks))
     }
 
     // Use explicit cpu-id → cluster-type pairs only. Never infer an order from perflevel counts.

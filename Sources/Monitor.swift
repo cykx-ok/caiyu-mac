@@ -171,6 +171,18 @@ final class NetworkAlertDelegate: NSObject, UNUserNotificationCenterDelegate {
     }
 }
 
+/// Top-level product pages. Keep in one place so menu shortcuts, tests and
+/// Dashboard/AppTabBar cannot drift apart.
+enum AppPage {
+    static let battery = 0
+    static let hardware = 1
+    static let keyboard = 2
+    static let activity = 3
+    static let widgets = 4
+    static let clipboard = 5
+    static let lab = 6
+}
+
 final class Monitor: ObservableObject {
     let pond: Pond
     let fan: FanControl
@@ -181,6 +193,11 @@ final class Monitor: ObservableObject {
     @Published var page = 0 {
         didSet { syncNetworkMonitor(); syncUsageTimer() }
     }
+    @Published var hardwareTab: HardwareTab = .kernel
+    @Published var brightnessHistory: BrightnessHistory
+    @Published private(set) var brightnessIssue: String?
+    @Published var pointerHistory: PointerHistory
+    @Published var pointerSession = ClickCounters()
     @Published var power = Power()
     @Published var battery = BatteryReading()
     @Published var display = DisplayReading()
@@ -265,9 +282,8 @@ final class Monitor: ObservableObject {
     @Published var keyboardLayout: Int { didSet { if preferences != nil { Pond.windowsKeyboard = keyboardLayout == 1 } } }
     @Published var pondTab = 0
     @Published var pondRange = PondLog.Range.today.rawValue
-    /// 弹窗关闭、鱼缸完全被遮住时暂停场景动画，降低后台耗电。
+    /// 弹窗关闭时停止实时刷新；键盘记录页的鱼形统计仍由 Pond 在后台累计。
     @Published var popoverVisible = false { didSet { syncNetworkMonitor(); syncUsageTimer() } }
-    @Published var aquariumOccluded = false
     @Published var launchAtLogin: Bool
     @Published var settingsMessage = ""
     let openPond = PassthroughSubject<Void, Never>()
@@ -278,7 +294,7 @@ final class Monitor: ObservableObject {
     var revealTodayHeatmap: (() -> Void)?
 
     func navigateToPond(todayHeatmap: Bool) {
-        page = 5
+        page = AppPage.keyboard
         if todayHeatmap {
             pondTab = 1
             pondRange = PondLog.Range.today.rawValue
@@ -286,15 +302,20 @@ final class Monitor: ObservableObject {
         openPond.send(())
     }
 
+    func navigateToHardware(_ tab: HardwareTab = .kernel) {
+        hardwareTab = tab
+        page = AppPage.hardware
+    }
+
     func navigateToInsights(_ tab: InsightTab = .today) {
         insightTab = tab
-        page = 6
+        page = AppPage.activity
         openInsights.send(())
     }
 
     func navigateToLab(_ tool: LabTool = .wifi) {
         labTool = tool
-        page = 7
+        page = AppPage.lab
         openLab.send(())
     }
 
@@ -350,9 +371,24 @@ final class Monitor: ObservableObject {
     init(preview: Bool = Pond.launchesWithoutData, activityDefaults: UserDefaults? = nil) {
         let stored: UserDefaults? = preview ? nil : .standard
         preferences = stored
-        self.activityDefaults = activityDefaults ?? stored
+        let dataDefaults = activityDefaults ?? stored
+        self.activityDefaults = dataDefaults
         pond = Pond(preview: preview)
         fan = FanControl(readHardware: !preview)
+        if preview {
+            let reference = PondWorkstationPreview.referenceDate
+            brightnessHistory = BrightnessHistory.preview(now: reference)
+            brightnessIssue = nil
+            pointerHistory = PointerHistory.preview(now: reference)
+            pointerSession = ClickCounters(left: 12_842, right: 1_207, other: 86)
+        } else {
+            let loadedBrightness = BrightnessHistoryStore.load(from: dataDefaults)
+            brightnessHistory = loadedBrightness.history
+            brightnessIssue = loadedBrightness.issue
+            pointerHistory = PointerHistoryStore.load(from: dataDefaults)
+            pointerSession = ClickCounters.read()
+        }
+        hardwareTab = .kernel
         light = stored?.bool(forKey: "day") ?? false
         widgets = preview ? WidgetSettings.preview : (stored.map(WidgetStore.loadOrMigrate) ?? WidgetSettings.preview)
         floating = stored?.bool(forKey: "float") ?? false
@@ -384,6 +420,7 @@ final class Monitor: ObservableObject {
     private var clipboardTimer: Timer?
     private var usageTimer: Timer?
     private var activityTimer: Timer?
+    private var pointerTimer: Timer?
     private var refreshing = false
     private var started = false
     private var servicesActive: Bool { started && preferences != nil }
@@ -412,12 +449,31 @@ final class Monitor: ObservableObject {
             observeSleep()
             refreshPower()
             syncClipboardTimer()
+            syncPointerTimer()
             if networkAlerts { checkAlertAuthorization(request: false) }
             Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.refreshPower() }
         }
         syncActivityTracking()
         syncNetworkMonitor()
         syncUsageTimer()
+    }
+
+    private func syncPointerTimer() {
+        pointerTimer?.invalidate()
+        pointerTimer = nil
+        guard servicesActive else { return }
+        samplePointer()
+        let timer = Timer(timeInterval: 5, repeats: true) { [weak self] _ in self?.samplePointer() }
+        RunLoop.main.add(timer, forMode: .common)
+        pointerTimer = timer
+    }
+
+    private func samplePointer() {
+        let clicks = ClickCounters.read()
+        pointerSession = clicks
+        if pointerHistory.ingest(clicks, at: Date()) {
+            PointerHistoryStore.save(pointerHistory, to: activityDefaults)
+        }
     }
 
     private func syncClipboardTimer() {
@@ -501,6 +557,7 @@ final class Monitor: ObservableObject {
         activityTimer?.invalidate()
         usageTimer?.invalidate()
         clipboardTimer?.invalidate()
+        pointerTimer?.invalidate()
         pathMonitor?.cancel()
         if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
         for observer in workspaceObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
@@ -651,7 +708,7 @@ final class Monitor: ObservableObject {
 
     private func syncNetworkMonitor() {
         guard started else { return }
-        guard !sleeping, recordsNetwork || menuBarNetwork || networkAlerts || networkWidgetOn || (popoverVisible && (page == 6 || page == 7)) else {
+        guard !sleeping, recordsNetwork || menuBarNetwork || networkAlerts || networkWidgetOn || (popoverVisible && (page == AppPage.activity || page == AppPage.lab)) else {
             if pathSession != nil { stopNetworkMonitor() }
             return
         }
@@ -755,9 +812,25 @@ final class Monitor: ObservableObject {
                 self.power = snapshot
                 self.battery = batterySnapshot
                 self.display = displaySnapshot
+                if let level = displaySnapshot.brightness {
+                    self.recordBrightness(level, at: Date())
+                }
                 self.refreshing = false
             }
         }
+    }
+
+    @discardableResult
+    func recordBrightness(_ level: Int, at date: Date = Date()) -> Bool {
+        guard brightnessIssue == nil, brightnessHistory.record(level, at: date) else { return false }
+        BrightnessHistoryStore.save(brightnessHistory, to: activityDefaults)
+        return true
+    }
+
+    func clearBrightnessHistory() {
+        brightnessHistory = BrightnessHistory()
+        brightnessIssue = nil
+        BrightnessHistoryStore.clear(from: activityDefaults)
     }
 
     func poll(_ board: NSPasteboard) {

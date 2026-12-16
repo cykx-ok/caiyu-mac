@@ -46,7 +46,7 @@ struct PondView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("键盘工作台").font(.system(size: 18, weight: .bold, design: .rounded)).accessibilityAddTraits(.isHeader)
+                    Text("键盘记录").font(.system(size: 18, weight: .bold, design: .rounded)).accessibilityAddTraits(.isHeader)
                     Label(isSample ? "示例 · 不记录" : pond.recordingStatus.title, systemImage: statusIcon)
                         .font(.system(size: 10, weight: .medium)).foregroundColor(statusInk)
                         .accessibilityIdentifier("pond.recording-status")
@@ -85,7 +85,7 @@ struct PondView: View {
                 .buttonStyle(.link).font(.caption)
             }
             CaiyuSegmented(model: model, options: Self.tabs, selection: $tab)
-                .accessibilityLabel("键盘工作台页面")
+                .accessibilityLabel("键盘记录页面")
         }
     }
 
@@ -168,13 +168,6 @@ struct PondView: View {
             if habits.peakHour != nil { rhythm(hours: data.hours, now: now) }
             if count > 0 { composition(habits) }
             if !isSample && !pond.news.isEmpty { unlocks }
-            HStack(spacing: 6) {
-                Label("桌面鱼缸", systemImage: "fish").font(.caption)
-                Spacer()
-                if !pond.isPreview { CaiyuSwitch(model: model, label: "桌面鱼缸", isOn: model.binding(for: .aquarium)) }
-                else { Text("预览不改正式设置").font(.caption2).foregroundColor(model.muted) }
-            }
-            .padding(.horizontal, 2)
             if let storageIssue = pond.storageIssue {
                 Label(storageIssue, systemImage: "externaldrive.badge.exclamationmark")
                     .font(.caption).foregroundColor(model.pondWarmInk)
@@ -191,7 +184,7 @@ struct PondView: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 6) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("KEYBOARD POND  ·  \(scope.title.uppercased())")
+                    Text("KEYBOARD LOG  ·  \(scope.title.uppercased())")
                         .font(.system(size: 9, weight: .bold, design: .rounded))
                         .tracking(1.15).foregroundColor(model.mint)
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
@@ -343,7 +336,7 @@ struct PondView: View {
     }
 }
 
-/// 鱼塘操作按钮：实心前景对比、独立于选中态的键盘描边和减弱动态。
+/// 键盘记录操作按钮：实心前景对比、独立于选中态的键盘描边和减弱动态。
 struct PondActionStyle: ButtonStyle {
     let model: Monitor
     var prominent = false

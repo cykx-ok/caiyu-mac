@@ -30,8 +30,6 @@ struct MacInsightsView: View {
                             WiFiSignalCard(model: model)
                         }
                         networkOptions
-                    case .device:
-                        DeviceTabView(model: model)
                     }
                     utilities
                     note("记录只留在本机，最多保留 30 天。可在设置中暂停、导出或清除。")

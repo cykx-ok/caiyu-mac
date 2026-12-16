@@ -164,7 +164,7 @@ struct WidgetCenterView: View {
                 .disabled(model.widgets.enabled.isEmpty)
                 .help("把桌面组件放回屏幕边缘的默认位置")
             }
-            Text("桌面组件是应用管理的浮动小窗，不是系统小组件。拖到屏幕边缘会吸附，位置自动记住；收起不丢位置。键盘统计只在鱼塘页。")
+            Text("桌面组件是应用管理的浮动小窗，不是系统小组件。拖到屏幕边缘会吸附，位置自动记住；收起不丢位置。键盘统计只在键盘记录页。")
                 .font(.system(size: 10.5)).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
         }
         .caiyuCard(model, radius: 13, padding: 9, shadow: false)
@@ -177,7 +177,7 @@ struct WidgetCenterView: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         if templates.isEmpty {
-            Text("没有匹配的模板，试试“时钟”“电池”或“鱼缸”。").font(.system(size: 12)).foregroundColor(model.muted)
+            Text("没有匹配的模板，试试“时钟”“电池”或“极简”。").font(.system(size: 12)).foregroundColor(model.muted)
                 .frame(maxWidth: .infinity, alignment: .leading).caiyuCard(model, radius: 12, padding: 11, shadow: false)
         }
         ForEach(templates) { template in
@@ -303,9 +303,6 @@ struct WidgetCenterView: View {
                 optionRow("显示今日活跃时长", "需开启「应用与屏幕统计」才有数据", option(\.screenActivity))
             case .clock:
                 optionRow("显示时段问候", "例如“上午好，专注一会儿”", option(\.clockGreeting))
-            case .aquarium:
-                Label("鱼缸跟随主题与系统「减少动态效果」，不单独调速。", systemImage: "fish")
-                    .font(.system(size: 11.5)).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -335,7 +332,6 @@ struct WidgetCenterView: View {
         case .battery: return model.apricot
         case .screen: return model.sky
         case .clock: return model.mint
-        case .aquarium: return model.apricot
         }
     }
 }

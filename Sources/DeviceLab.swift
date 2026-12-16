@@ -59,7 +59,9 @@ struct BrightnessHistory: Codable, Equatable {
             let elapsed = date.timeIntervalSince(last.date)
             if elapsed < 1 { return false }
             let delta = abs(level - last.level)
-            if delta == 0 || (delta == 1 && elapsed < Self.steadyInterval) { return false }
+            // A change is recorded immediately; a steady level gets a heartbeat
+            // every five minutes so the 24h time-flow keeps its timeline.
+            if delta <= 1 && elapsed < Self.steadyInterval { return false }
         }
         points.append(BrightnessPoint(date: date, level: level))
         if points.count > Self.maxPoints { points.removeFirst(points.count - Self.maxPoints) }
@@ -225,284 +227,6 @@ final class FrameRateProbe {
     }
 }
 
-@MainActor
-final class DevicePanelModel: ObservableObject {
-    @Published private(set) var cores: [Int?] = []
-    @Published private(set) var clicks = ClickCounters()
-    @Published private(set) var display = DisplayReading()
-    @Published private(set) var history: BrightnessHistory
-    @Published private(set) var fps: Double?
-    @Published private(set) var fpsFailure = ""
-    @Published private(set) var measuringFPS = false
-    @Published private(set) var storageIssue: String?
-
-    let preview: Bool
-    private let defaults: UserDefaults?
-    private var sampler = CoreSampler()
-    private var timer: Timer?
-    private var probe: FrameRateProbe?
-
-    init(preview: Bool, defaults: UserDefaults?, now: Date = Date()) {
-        self.preview = preview
-        self.defaults = defaults
-        if preview {
-            history = BrightnessHistory.preview(now: now)
-            cores = [12, 8, 9, 6, 31, 24, 18, 9]
-            display = DisplayReading(brightness: 62, modeHz: 120, maximumHz: 120, builtIn: true)
-            clicks = ClickCounters(left: 12_842, right: 1_207, other: 86)
-        } else {
-            let loaded = BrightnessHistoryStore.load(from: defaults)
-            history = loaded.history
-            storageIssue = loaded.issue
-            clicks = ClickCounters.read()
-            display = DisplayReading.read()
-            if display.brightness != nil, recordBrightness(at: Date()) {
-                saveHistory()
-            }
-        }
-    }
-
-    func coreKind(_ index: Int) -> String? {
-        if preview { return index < 4 ? "E" : "P" }
-        return CoreSampler.kinds[index]
-    }
-
-    func start() {
-        guard !preview, timer == nil else { return }
-        _ = sampler.sample()
-        let timer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            Task { @MainActor in self.sample() }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
-    }
-
-    func stop() {
-        timer?.invalidate()
-        timer = nil
-        probe?.cancel()
-        probe = nil
-        measuringFPS = false
-    }
-
-    private func sample() {
-        cores = sampler.sample()
-        clicks = ClickCounters.read()
-        display = DisplayReading.read()
-        if display.brightness != nil, recordBrightness(at: Date()) {
-            saveHistory()
-        }
-    }
-
-    private func recordBrightness(at date: Date) -> Bool {
-        guard storageIssue == nil, let level = display.brightness else { return false }
-        return history.record(level, at: date)
-    }
-
-    private func saveHistory() {
-        BrightnessHistoryStore.save(history, to: defaults)
-    }
-
-    func clearHistory() {
-        history = BrightnessHistory()
-        storageIssue = nil
-        BrightnessHistoryStore.clear(from: defaults)
-    }
-
-    func measureFPS() {
-        guard !preview, !measuringFPS else { return }
-        measuringFPS = true
-        fps = nil
-        fpsFailure = ""
-        let newProbe = FrameRateProbe()
-        probe = newProbe
-        newProbe.start(duration: 2) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.probe = nil
-                self.measuringFPS = false
-                switch result {
-                case .success(let value): self.fps = value
-                case .failure(let failure): self.fpsFailure = failure.message
-                }
-            }
-        }
-    }
-}
-
-struct DeviceTabView: View {
-    @ObservedObject var model: Monitor
-    @StateObject private var device: DevicePanelModel
-    @State private var confirmClear = false
-
-    init(model: Monitor) {
-        self.model = model
-        _device = StateObject(wrappedValue: DevicePanelModel(
-            preview: model.pond.isPreview,
-            defaults: model.pond.isPreview ? nil : model.localDataDefaults,
-            now: model.activityDate
-        ))
-    }
-
-    private var active: Bool { model.popoverVisible && model.page == 6 && model.insightTab == .device }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            coresCard
-            screenCard
-            clicksCard
-            Text("设备页的逐核负载、亮度与帧率只在打开时采样；点击数为系统累计值，不记录点击位置。")
-                .font(.system(size: 12)).foregroundColor(model.muted)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .onAppear { if active { device.start() } }
-        .onDisappear { device.stop() }
-        .onChange(of: active) { value in
-            if value { device.start() } else { device.stop() }
-        }
-    }
-
-    private var coresCard: some View {
-        let values = device.cores.compactMap { $0 }
-        let average = values.isEmpty ? nil : Int((Double(values.reduce(0, +)) / Double(values.count)).rounded())
-        return VStack(alignment: .leading, spacing: 9) {
-            HStack {
-                Label("逐核负载", systemImage: "cpu").font(.system(size: 15, weight: .semibold))
-                Spacer(minLength: 4)
-                Text(average.map { "平均 \($0)%" } ?? (device.preview ? "" : "采样中…"))
-                    .font(.system(size: 12, weight: .medium)).foregroundColor(model.muted).monospacedDigit()
-            }
-            if device.cores.isEmpty {
-                Text("正在读取逐核占用…").font(.system(size: 12)).foregroundColor(model.muted)
-            } else {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 44), spacing: 6), count: 4), spacing: 7) {
-                    ForEach(Array(device.cores.enumerated()), id: \.offset) { index, value in
-                        coreCell(index: index, value: value)
-                    }
-                }
-            }
-            Text("P 为性能核、E 为能效核；只在本页打开时每 2 秒读取一次。")
-                .font(.system(size: 11)).foregroundColor(model.muted)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .caiyuCard(model, shadow: false)
-        .accessibilityElement(children: .contain)
-    }
-
-    private func coreCell(index: Int, value: Int?) -> some View {
-        let kind = device.coreKind(index)
-        let label = kind.map { "\($0)\(index)" } ?? "\(index)"
-        let fraction = CGFloat(value ?? 0) / 100
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 3) {
-                Text(label).font(.system(size: 11, weight: .semibold, design: .rounded)).foregroundColor(model.mint)
-                Spacer(minLength: 0)
-                Text(value.map { "\($0)%" } ?? "…").font(.system(size: 11, weight: .medium)).monospacedDigit()
-                    .foregroundColor(value == nil ? model.muted : model.ink)
-            }
-            GeometryReader { geometry in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(model.muted.opacity(0.16))
-                    Capsule().fill(model.mint.opacity(0.82)).frame(width: geometry.size.width * max(0.03, fraction))
-                }
-            }
-            .frame(height: 4)
-        }
-        .padding(.horizontal, 6).padding(.vertical, 5)
-        .background(model.mint.opacity(0.055), in: RoundedRectangle(cornerRadius: 7))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(kind.map { $0 == "P" ? "性能核" : "能效核" } ?? "核心") \(index)")
-        .accessibilityValue(value.map { "\($0)%" } ?? "采样中")
-    }
-
-    private var screenCard: some View {
-        let brightness = device.display.brightness.map { "\($0)%" } ?? "不可用"
-        let refresh = device.display.frequency
-        let measured: String = device.measuringFPS ? "测试中…" : device.fps.map { String(format: "%.1f fps", $0) } ?? "未测试"
-        let visible = device.history.recent(now: model.activityDate)
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label("屏幕与帧率", systemImage: "display").font(.system(size: 15, weight: .semibold))
-                Spacer(minLength: 3)
-                Button(device.measuringFPS ? "测试中…" : "测试帧率") { device.measureFPS() }
-                    .buttonStyle(PondActionStyle(model: model))
-                    .disabled(device.measuringFPS || device.preview)
-                    .help(device.preview ? "示例数据不访问真实屏幕" : "测量约 2 秒的屏幕刷新回调频率")
-            }
-            HStack(spacing: 8) {
-                readout("亮度", brightness, tint: model.mint)
-                readout("刷新率", refresh, tint: model.sky)
-                readout("实测帧率", measured, tint: model.apricot)
-            }
-            if !device.fpsFailure.isEmpty {
-                Text(device.fpsFailure).font(.system(size: 12)).foregroundColor(model.pondWarmInk)
-            }
-            Text(device.display.builtIn ? "亮度来自内置屏；刷新率为当前显示模式，实测帧率需主动运行。" : "未识别到内置屏；亮度不可用，刷新率取当前屏幕。")
-                .font(.system(size: 11)).foregroundColor(model.muted)
-                .fixedSize(horizontal: false, vertical: true)
-            Divider()
-            HStack {
-                Text("亮度时间流").fontWeight(.semibold)
-                Spacer(minLength: 4)
-                if !visible.isEmpty {
-                    Text("最近 \(visible.count) 个点").font(.system(size: 11)).foregroundColor(model.muted)
-                    if !device.preview {
-                        Button("清除") { confirmClear = true }
-                            .buttonStyle(.plain).font(.system(size: 11, weight: .medium))
-                            .foregroundColor(model.mint)
-                    }
-                }
-            }
-            BrightnessTimeline(model: model, points: visible, now: model.activityDate)
-                .frame(height: 78)
-            if let issue = device.storageIssue {
-                Text(issue).font(.system(size: 12)).foregroundColor(model.pondWarmInk)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Text("仅在本页打开时采样，记录亮度百分比变化或每 5 分钟的样本；最多保留 24 小时，间断处不补值。")
-                .font(.system(size: 11)).foregroundColor(model.muted)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .caiyuCard(model, shadow: false)
-        .alert("清除亮度历史？", isPresented: $confirmClear) {
-            Button("取消", role: .cancel) {}
-            Button("清除", role: .destructive) { device.clearHistory() }
-        } message: {
-            Text("只删除本机保存的亮度时间点，不影响其他记录。")
-        }
-    }
-
-    private func readout(_ title: String, _ value: String, tint: Color) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(.system(size: 11, weight: .medium)).foregroundColor(model.muted)
-            Text(value).font(.system(size: 15, weight: .semibold, design: .rounded))
-                .foregroundColor(tint).monospacedDigit().lineLimit(1).minimumScaleFactor(0.72)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-    }
-
-    private var clicksCard: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack {
-                Label("鼠标与触控板点击", systemImage: "computermouse").font(.system(size: 15, weight: .semibold))
-                Spacer(minLength: 4)
-                Text("本次会话累计").font(.system(size: 11)).foregroundColor(model.muted)
-            }
-            HStack(spacing: 8) {
-                readout("左键", device.clicks.left.formatted(), tint: model.mint)
-                readout("右键", device.clicks.right.formatted(), tint: model.apricot)
-                readout("其他键", device.clicks.other.formatted(), tint: model.sky)
-            }
-            Text("合计 \(device.clicks.total.formatted()) 次 · 使用系统累计计数器，不读取点击位置或内容。")
-                .font(.system(size: 11)).foregroundColor(model.muted)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .caiyuCard(model, shadow: false)
-    }
-}
-
 /// 24-hour brightness plot. Missing intervals are left blank rather than interpolated.
 struct BrightnessTimeline: View {
     @ObservedObject var model: Monitor
@@ -570,8 +294,13 @@ enum DeviceTabCheck {
         precondition(history.record(62, at: now) && history.points.count == 1)
         precondition(!history.record(61, at: now.addingTimeInterval(30)))
         precondition(history.record(64, at: now.addingTimeInterval(40)))
-        precondition(!history.record(64, at: now.addingTimeInterval(400)))
         precondition(history.points.count == 2)
+        precondition(!history.record(64, at: now.addingTimeInterval(100)))
+        precondition(history.record(64, at: now.addingTimeInterval(400)))
+        precondition(history.points.count == 3)
+        precondition(!history.record(90, at: now))
+        let oneHour = BrightnessHistory(points: [BrightnessPoint(date: now, level: 50)])
+        precondition(oneHour.points.count == 1)
         precondition(!history.record(101, at: now))
         precondition(!history.record(50, at: .distantPast))
         history = BrightnessHistory()
@@ -611,10 +340,9 @@ enum DeviceTabCheck {
         if case .success(let value) = FrameRateProbe.validated(59.94) { precondition(abs(value - 59.9) < 0.001) } else { preconditionFailure() }
         if case .success = FrameRateProbe.validated(500) { preconditionFailure() } else {}
 
-        let preview = DevicePanelModel(preview: true, defaults: nil, now: now)
-        precondition(preview.cores.count == 8 && preview.coreKind(0) == "E" && preview.coreKind(7) == "P")
-        precondition(preview.history.points.allSatisfy { (0...100).contains($0.level) })
-        precondition(preview.display.brightness == 62 && preview.clicks.total == 14_135)
-        print("Device checks passed: brightness timeline, battery watts, click totals, frame-rate math, isolated preview")
+        let preview = BrightnessHistory.preview(now: now)
+        precondition(!preview.points.isEmpty && preview.recent(now: now).allSatisfy { (0...100).contains($0.level) })
+        precondition(preview.recent(now: now).count == preview.points.count)
+        print("Device checks passed: brightness timeline heartbeat, battery watts, click totals, frame-rate math")
     }
 }

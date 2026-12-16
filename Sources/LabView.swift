@@ -46,6 +46,6 @@ struct LabView: View {
     }
 
     private func isActive(_ item: LabTool) -> Bool {
-        model.popoverVisible && model.page == 7 && model.labTool == item
+        model.popoverVisible && model.page == AppPage.lab && model.labTool == item
     }
 }

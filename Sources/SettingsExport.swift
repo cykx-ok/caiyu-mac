@@ -9,8 +9,8 @@ enum SettingsExport {
         switch self {
         case .activity: return "菜鱼活动与网络汇总"
         case .activityOriginal: return "菜鱼活动与网络原始存档.dat"
-        case .pondBackup: return "菜鱼鱼塘备份"
-        case .pondOriginal: return "菜鱼鱼塘原始存档.dat"
+        case .pondBackup: return "菜鱼键盘记录备份"
+        case .pondOriginal: return "菜鱼键盘记录原始存档.dat"
         }
     }
 

@@ -686,7 +686,7 @@ struct WindowLabView: View {
         VStack(alignment: .leading, spacing: 9) {
             Label("需要辅助功能权限", systemImage: "lock.shield").font(.system(size: 14, weight: .semibold))
                 .foregroundColor(model.pondWarmInk)
-            Text("读取或排列其他应用窗口需要 macOS 辅助功能权限。没有权限时，其他页面与鱼塘不受影响；这里不会自动请求权限，也不会读取窗口内容。")
+            Text("读取或排列其他应用窗口需要 macOS 辅助功能权限。没有权限时，其他页面与键盘记录不受影响；这里不会自动请求权限，也不会读取窗口内容。")
                 .font(.system(size: 12)).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 Button {
