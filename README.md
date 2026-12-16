@@ -1,3 +1,7 @@
+**[▶ 打开菜鱼 Mac 小助手全屏导览 · 22 项功能](https://cykx-ok.github.io/?tour=caiyu-mac#lab)**　无需安装，点击菜单即可切换画面。
+
+[![菜鱼 Mac 小助手功能预览，点击进入全屏导览](screenshots/github-tour.jpg)](https://cykx-ok.github.io/?tour=caiyu-mac#lab)
+
 <p align="center"><img src="images/cy-c-tide-v1.png" width="88" alt="潮汐 C · 菜鱼 Mac 小助手"></p>
 <h1 align="center">菜鱼 Mac 小助手 · Caiyu Mac Assistant</h1>
 <p align="center">找回刚复制的文字，看懂一天的用机节奏，顺手打理桌面、窗口和一条小鱼。<br>
