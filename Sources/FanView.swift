@@ -1,7 +1,7 @@
 import SwiftUI
 
 final class FanControl: ObservableObject {
-    private let sensor = FanSMC()
+    private let sensor: FanSMC?
     @Published var reading: FanReading?
     @Published private(set) var history: [Int] = []
     /// 截图 / 演示模式使用的示例读数，正常运行时为 nil。
@@ -12,7 +12,9 @@ final class FanControl: ObservableObject {
     private var lease: Process?
     private var timer: Timer?
 
-    init() {
+    init(readHardware: Bool = true) {
+        sensor = readHardware ? FanSMC() : nil
+        guard readHardware else { return }
         refresh()
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(stop), name: NSWorkspace.willSleepNotification, object: nil)
     }

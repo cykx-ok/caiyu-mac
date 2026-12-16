@@ -1,0 +1,162 @@
+import SwiftUI
+
+/// 只截自己的 SwiftUI 视图，不抓整台 Mac 的屏幕，也不申请录屏权限。
+enum PondSnapshotAudit {
+    static func run() throws {
+        let output = URL(fileURLWithPath: "screenshots", isDirectory: true)
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let model = Monitor(preview: true)
+        let date = PondWorkstationPreview.referenceDate
+        let sample = PondLog.workspaceSample(now: date)
+        model.pond.preview(sample)
+        model.revealTodayHeatmap = { [weak model] in model?.navigateToPond(todayHeatmap: true) }
+        loadInsights(into: model, date: date)
+        try capture(model: model, date: date, sample: sample, output: output)
+    }
+
+    static func loadInsights(into model: Monitor, date: Date) {
+        precondition(model.pond.isPreview && model.activityDate == date)
+        model.trackingActivity = true
+        model.trackingNetwork = true
+        model.networkConnection = NetworkConnection(available: true, interface: "Wi‑Fi")
+        var activity = LocalActivityLedger()
+        var activityDay = DailyActivity(day: date)
+        activityDay.activeSeconds = 14_820
+        activityDay.idleSeconds = 2_430
+        activityDay.screenWakes = 11
+        activityDay.hourlyActive[9] = 2_100
+        activityDay.hourlyActive[10] = 2_700
+        activityDay.hourlyActive[8] = 1_320
+        activityDay.hourlyActive[11] = 3_240
+        activityDay.hourlyActive[12] = 840
+        activityDay.hourlyActive[13] = 2_940
+        activityDay.hourlyActive[14] = 1_680
+        activityDay.downloaded = 2_684_354_560
+        activityDay.uploaded = 348_127_232
+        activityDay.disconnected = 2
+        activityDay.offlineSeconds = 48
+        activityDay.peakDown = 13_824_000
+        activityDay.peakUp = 3_145_728
+        activityDay.apps = [
+            "com.apple.Safari": AppActivity(id: "com.apple.Safari", name: "Safari", seconds: 5_820, activations: 18),
+            "com.apple.Terminal": AppActivity(id: "com.apple.Terminal", name: "终端", seconds: 4_140, activations: 12),
+            "com.apple.mail": AppActivity(id: "com.apple.mail", name: "邮件", seconds: 2_340, activations: 9),
+            "com.apple.finder": AppActivity(id: "com.apple.finder", name: "访达", seconds: 1_380, activations: 23),
+            "com.apple.Notes": AppActivity(id: "com.apple.Notes", name: "备忘录", seconds: 720, activations: 4),
+            "com.apple.Preview": AppActivity(id: "com.apple.Preview", name: "预览", seconds: 420, activations: 2),
+        ]
+        activity.days[activityDay.id] = activityDay
+        for (index, seconds) in [17_400, 21_180, 9_060, 7_260, 15_060, 18_060].enumerated() {
+            let prior = Calendar.current.date(byAdding: .day, value: index - 6, to: date)!
+            var day = DailyActivity(day: prior)
+            day.activeSeconds = seconds
+            for hour in 9...14 {
+                day.hourlyActive[hour] = min(3600, max(0, seconds - (hour - 9) * 3600))
+            }
+            day.apps["com.apple.Terminal"] = AppActivity(id: "com.apple.Terminal", name: "终端",
+                                                         seconds: seconds / 2, activations: 6 + index)
+            day.downloaded = (index + 1) * 540_000_000
+            day.uploaded = (index + 1) * 16_000_000
+            activity.days[day.id] = day
+        }
+        _ = try! JSONDecoder().decode(LocalActivityLedger.self, from: JSONEncoder().encode(activity))
+        model.activity = activity
+        if !model.workApps.contains("com.apple.Terminal") { model.toggleWorkApp("com.apple.Terminal") }
+        model.networkHistory = (0..<60).map { index in
+            let phase = Double(index) / 60 * .pi * 6
+            return NetworkSample(id: date.addingTimeInterval(Double(index - 59) * 2),
+                                 down: 500_000 + (sin(phase) + 1) * 2_100_000,
+                                 up: 120_000 + (cos(phase * 1.2) + 1) * 350_000)
+        }
+        let latest = model.networkHistory.last!
+        model.usage.sampleNetwork(["en0": InterfaceTraffic(index: 1, down: 0, up: 0)], at: 0)
+        model.usage.sampleNetwork(["en0": InterfaceTraffic(index: 1, down: UInt64(latest.down * 2),
+                                                          up: UInt64(latest.up * 2))], at: 2)
+        _ = model.usage.takeNetworkDelta()
+        model.usage.cpu = 16
+        model.usage.memory = 61
+        model.usage.disk = 57
+        model.usage.diskFreeBytes = 212_600_000_000
+        precondition(model.activity.dayFor(model.activityDate).appRanking.first?.name == "Safari")
+        precondition(model.activity.week(ending: model.activityDate).allSatisfy { $0.activeSeconds > 0 })
+    }
+
+    private static func capture(model: Monitor, date: Date, sample: PondLog, output: URL) throws {
+        var total = 0
+        for light in [false, true] {
+            model.light = light
+            let theme = light ? "day" : "sea"
+            for width: CGFloat in [276, 356] {
+                for tab in 0...4 {
+                    let name = ["overview", "heatmap", "achievements", "collection", "report"][tab]
+                    model.keyboardLayout = 0
+                    try save(panel(model, date: date, tab: tab), width: width, height: 522,
+                             to: output.appendingPathComponent("\(theme)-\(Int(width))-\(name).png"))
+                    total += 1
+                    if tab == 1 {
+                        model.keyboardLayout = 1
+                        try save(panel(model, date: date, tab: tab), width: width, height: 522,
+                                 to: output.appendingPathComponent("\(theme)-\(Int(width))-heatmap-win.png"))
+                        total += 1
+                    }
+                }
+            }
+            try save(PondWidget(model: model, pond: model.pond, fixedDate: date), width: 356, height: 140,
+                     to: output.appendingPathComponent("\(theme)-widget.png"))
+            model.pond.preview(PondLog())
+            try save(panel(model, date: date, tab: 0), width: 276, height: 522,
+                     to: output.appendingPathComponent("\(theme)-276-empty.png"))
+            total += 2
+            model.pond.preview(sample)
+            let size = Dashboard.size(for: 6)
+            for (tab, name) in [(InsightTab.today, "insights"), (.apps, "apps"), (.network, "network")] {
+                model.insightTab = tab
+                try save(Dashboard(model: model, page: .constant(6), pondTab: .constant(0))
+                    .environment(\.pondStaticPreview, true),
+                    width: size.width, height: size.height, to: output.appendingPathComponent("\(theme)-\(name).png"))
+                try save(MacInsightsView(model: model).foregroundColor(model.ink)
+                    .environment(\.colorScheme, light ? .light : .dark).environment(\.pondStaticPreview, true)
+                    .padding(3).background { CanvasBackdrop(model: model) },
+                    width: 276, height: 522, to: output.appendingPathComponent("\(theme)-276-\(name).png"))
+                total += 2
+            }
+            model.insightTab = .today
+            let empty = Monitor(preview: true)
+            empty.light = light
+            empty.usage = model.usage
+            try save(Dashboard(model: empty, page: .constant(6), pondTab: .constant(0))
+                .environment(\.pondStaticPreview, true), width: size.width, height: size.height,
+                to: output.appendingPathComponent("\(theme)-insights-off.png"))
+            total += 1
+            let settingsSize = Dashboard.size(for: 0)
+            try save(Dashboard(model: model, page: .constant(0), pondTab: .constant(0), startSettings: true)
+                .environment(\.pondStaticPreview, true), width: settingsSize.width, height: settingsSize.height,
+                to: output.appendingPathComponent("\(theme)-insights-settings.png"))
+            total += 1
+        }
+        print("PASS: \(total) isolated screenshots (276pt/356pt, day/deep sea, keyboard layouts and Mac Insights): \(output.path)")
+    }
+
+    private static func panel(_ model: Monitor, date: Date, tab: Int) -> some View {
+        PondView(model: model, pond: model.pond, tab: .constant(tab), fixedDate: date)
+            .foregroundColor(model.ink)
+            .padding(3)
+            .background { CanvasBackdrop(model: model) }
+            .environment(\.colorScheme, model.light ? .light : .dark)
+            .environment(\.pondStaticPreview, true)
+    }
+
+    private static func save<Content: View>(_ content: Content, width: CGFloat, height: CGFloat, to url: URL) throws {
+        let bounds = NSRect(x: 0, y: 0, width: width, height: height)
+        let host = NSHostingView(rootView: content.frame(width: width, height: height, alignment: .topLeading))
+        host.frame = bounds
+        host.layoutSubtreeIfNeeded()
+        host.display()
+        RunLoop.current.run(until: .now.addingTimeInterval(0.12))
+        host.layoutSubtreeIfNeeded()
+        guard let bitmap = host.bitmapImageRepForCachingDisplay(in: bounds) else { throw CocoaError(.fileWriteUnknown) }
+        host.cacheDisplay(in: bounds, to: bitmap)
+        guard let data = bitmap.representation(using: .png, properties: [:]), data.count > 512 else { throw CocoaError(.fileWriteUnknown) }
+        try data.write(to: url, options: .atomic)
+    }
+}

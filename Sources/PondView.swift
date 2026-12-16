@@ -4,463 +4,368 @@ struct PondView: View {
     @ObservedObject var model: Monitor
     @ObservedObject var pond: Pond
     @Binding var tab: Int
-    @State private var range = 0
-    @State private var details = false
-    @State private var confirm = false
-    @State private var selectedSpecies: String?
-    @State private var reportURL: URL?
-    @State private var savedPath = ""
-    @Environment(\.accessibilityReduceMotion) private var reduced
+    var fixedDate: Date?
+    var onHeatmapInteraction: ((Bool, Int?) -> Void)?
 
-    private var log: PondLog { pond.log }
-    private var scope: PondLog.Range { [.today, .week, .lifetime][range] }
-    private var apricot: Color { Color(hex: model.light ? 0xED905E : 0xFFBF8E) }
+    @State private var showingSample = false
+    @State private var sampleDate = Date()
+    @State private var sampleLog: PondLog?
+    @State private var selectedSpecies: String?
+    @State private var selectedHour: Int?
+    @Environment(\.accessibilityReduceMotion) private var systemReduced
+    @Environment(\.pondStaticPreview) private var staticPreview
+    private var reduced: Bool { systemReduced || staticPreview }
+
+    private var scope: PondLog.Range { PondLog.Range(rawValue: model.pondRange) ?? .today }
+    private var log: PondLog { showingSample ? sampleLog ?? PondLog() : pond.log }
+    private var isSample: Bool { showingSample || (pond.isPreview && pond.log.lifetime > 0) }
+
+    private static let tabs = [("概览", 0), ("热力图", 1), ("成就", 2), ("图鉴", 3), ("报告", 4)]
 
     var body: some View {
-        VStack(spacing: 9) {
-            HStack(spacing: 7) {
-                CaiyuSegmented(
-                    model: model,
-                    options: [("鱼塘", 0), ("热力图", 1), ("成就", 2), ("图鉴", 3), ("报告", 4)],
-                    selection: $tab
-                )
-                Button {
-                    if pond.enabled { pond.pause() } else { pond.start() }
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: pond.enabled ? "pause.fill" : "play.fill").font(.system(size: 8.5, weight: .semibold))
-                        Text(pond.enabled ? "暂停" : "开启统计").font(.system(size: 10.5, weight: .medium))
-                    }
-                    .padding(.horizontal, 8).padding(.vertical, 5)
-                    .foregroundColor(model.mint)
-                    .background(model.surface.opacity(0.82), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(model.hairline, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut("k", modifiers: [.command, .shift])
-                .help(pond.enabled ? "暂停键盘统计" : "重新开启键盘统计")
-                Button { confirm = true } label: {
-                    Image(systemName: "trash").font(.system(size: 11, weight: .medium))
-                        .foregroundColor(model.coral)
-                        .frame(width: 28, height: 28)
-                        .background(model.surface.opacity(0.82), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(model.hairline, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("清空鱼塘").help("清空统计并重置等级")
-            }
-            if tab <= 1 {
-                CaiyuSegmented(
-                    model: model,
-                    options: [("今日", 0), ("近 7 天", 1), ("累计", 2)],
-                    selection: $range,
-                    compact: true
-                )
-                .frame(width: 178)
-            }
-            if pond.needsPermission {
-                Button("请允许「输入监控」，再重新开启统计 ↗") {
-                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")!)
-                }.buttonStyle(.link)
-            }
-            switch tab {
-            case 1: PondHeatmap(model: model, log: log, scope: scope)
-            case 2: AchievementList(model: model, log: log)
-            case 3: SpeciesGrid(model: model, log: log, selected: $selectedSpecies)
-            case 4: report
-            default: pondSection
-            }
-        }
-        .onAppear { pond.save(); if tab == 4 { prepareReport() } }
-        .onChange(of: tab) { value in if value == 4 { prepareReport() } }
-        .alert("清空鱼塘？", isPresented: $confirm) {
-            Button("取消", role: .cancel) {}
-            Button("清空并暂停", role: .destructive) { pond.reset(); details = false }
-        } message: { Text("键位统计、累计经验和解锁记录都会清零，小鱼回到第 1 级。") }
-    }
-
-    // MARK: 鱼塘
-
-    private var pondSection: some View {
-        let data = log.data(for: scope)
-        let ranking = data.counts.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.map(\.key)
-        let habits = log.habits(for: scope)
-        let peak = data.counts.values.max() ?? 1
-        return VStack(spacing: 8) {
-            growth(companions: ranking.prefix(3).map { 14 + 16 * CGFloat(data.counts[$0] ?? 0) / CGFloat(peak) })
-            HStack(spacing: 8) {
-                tile(scope == .today ? "今日敲击" : scope == .week ? "近 7 天" : "累计敲击", "\(data.total)", "次")
-                tile("用过的键位", "\(data.counts.count)", "/ \(Pond.names.count)")
-                tile("高峰时段", habits.peakHour.map { "\($0) 时" } ?? "—", habits.peakHour.map { "\(data.hours[$0]) 次" } ?? "还没有记录")
-            }
-            chart(data.hours)
-            if ranking.isEmpty {
-                Text(pond.enabled ? "敲下第一个键，把鱼苗唤醒吧！" : "每敲一次喂一粒鱼粮，休息不会掉级。")
-                    .foregroundColor(model.mint).lineLimit(1)
+        VStack(alignment: .leading, spacing: 10) {
+            toolbar
+            if tab <= 1 { rangeControls }
+            if let fixedDate {
+                scrollContents(now: showingSample ? sampleDate : fixedDate)
             } else {
-                HStack(spacing: 5) {
-                    ForEach(Array(ranking.prefix(3).enumerated()), id: \.offset) { _, code in
-                        let count = data.counts[code] ?? 0
-                        let size = 14 + 16 * CGFloat(count) / CGFloat(peak)
-                        HStack(spacing: 3) {
-                            Art.fish.resizable().scaledToFit().frame(width: size).accessibilityHidden(true)
-                            Text("\(Pond.name(code)) \(count)").monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
-                        }.frame(maxWidth: .infinity)
-                    }
-                }.frame(height: 24)
-            }
-            if let news = pond.news.last {
-                Label(news, systemImage: "sparkles").font(.caption).foregroundColor(apricot).lineLimit(1)
-            } else if let leader = ranking.first {
-                Text(leaderReport(leader)).font(.caption).foregroundColor(model.mint).lineLimit(1).minimumScaleFactor(0.8)
-            }
-            HStack(spacing: 8) {
-                Image(systemName: "fish").font(.system(size: 11, weight: .semibold)).foregroundColor(model.mint)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("桌面鱼缸").font(.system(size: 11.5, weight: .medium))
-                    Text("让小鱼游到桌面上，和水草气泡作伴").font(.system(size: 9.5)).foregroundColor(model.muted)
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                    scrollContents(now: showingSample ? sampleDate : context.date)
                 }
-                Spacer(minLength: 4)
-                CaiyuSwitch(model: model, label: "桌面鱼缸", isOn: $model.aquarium)
             }
-            .padding(.horizontal, 10).padding(.vertical, 7)
-            .background(model.surface.opacity(0.72), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(model.hairline, lineWidth: 1))
-            Text("只在本机保存键位次数、时段总量与解锁记录，不保存输入内容或顺序。")
-                .font(.caption2).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .transaction { if reduced { $0.animation = nil; $0.disablesAnimations = true } }
+        .onChange(of: model.pondRange) { _ in selectedHour = nil }
+        .onReceive(model.openPond) { _ in
+            if !pond.isPreview { showingSample = false }
         }
     }
 
-    private func tile(_ title: String, _ value: String, _ note: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(.caption2).foregroundColor(model.muted)
-            Text(value).font(.system(size: 18, weight: .semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
-            Text(note).font(.caption2).foregroundColor(model.muted).lineLimit(1).minimumScaleFactor(0.7)
+    private var toolbar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("键盘工作台").font(.system(size: 18, weight: .bold, design: .rounded)).accessibilityAddTraits(.isHeader)
+                    Label(isSample ? "示例 · 不记录" : pond.recordingStatus.title, systemImage: statusIcon)
+                        .font(.system(size: 10, weight: .medium)).foregroundColor(statusInk)
+                        .accessibilityIdentifier("pond.recording-status")
+                }
+                Spacer(minLength: 3)
+                if !pond.isPreview {
+                    Button {
+                        toggleSample()
+                    } label: {
+                        Image(systemName: showingSample ? "arrow.uturn.backward" : "eye")
+                    }
+                    .buttonStyle(PondActionStyle(model: model))
+                    .accessibilityLabel(showingSample ? "返回我的记录" : "查看示例数据")
+                    .help(showingSample ? "返回我的记录" : "浏览独立样本，不需要授权")
+                    if !showingSample {
+                        Button {
+                            toggleRecording()
+                        } label: {
+                            Label(recordingAction, systemImage: pond.enabled ? "pause.fill" : "play.fill")
+                        }
+                        .buttonStyle(PondActionStyle(model: model, prominent: !pond.enabled))
+                        .keyboardShortcut("k", modifiers: [.command, .shift])
+                        .accessibilityHint("只在你主动开启时申请输入监控。")
+                    }
+                }
+            }
+            if showingSample && pond.enabled {
+                Text("这是独立示例。你已开启的真实统计仍在后台运行。")
+                    .font(.caption2).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
+            }
+            if pond.needsPermission && !showingSample {
+                Button("打开「输入监控」设置 ↗") {
+                    guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") else { return }
+                    NSWorkspace.shared.open(url)
+                }
+                .buttonStyle(.link).font(.caption)
+            }
+            CaiyuSegmented(model: model, options: Self.tabs, selection: $tab)
+                .accessibilityLabel("键盘工作台页面")
+        }
+    }
+
+    private var rangeControls: some View {
+        HStack(spacing: 8) {
+            Text("查看范围").font(.caption).foregroundColor(model.muted)
+            Spacer(minLength: 4)
+            CaiyuSegmented(model: model, options: PondLog.Range.allCases.map { ($0.title, $0.rawValue) }, selection: $model.pondRange, compact: true)
+                .frame(maxWidth: 194)
+                .accessibilityLabel("统计范围")
+        }
+    }
+
+    private var statusIcon: String {
+        if isSample || pond.isPreview { return "testtube.2" }
+        switch pond.recordingStatus {
+        case .active: return "circle.fill"
+        case .paused: return "pause.circle"
+        case .needsPermission: return "lock"
+        default: return "circle.dashed"
+        }
+    }
+
+    private var statusInk: Color {
+        isSample || pond.needsPermission ? model.pondWarmInk : pond.enabled ? model.mint : model.muted
+    }
+
+    private var recordingAction: String {
+        if pond.enabled { return "暂停" }
+        return pond.recordingStatus == .paused || pond.needsPermission ? "继续统计" : "开启统计"
+    }
+
+    private func toggleRecording() {
+        if pond.enabled { pond.pause() } else { pond.start() }
+    }
+
+    private func toggleSample() {
+        if !showingSample {
+            sampleDate = fixedDate ?? Date()
+            sampleLog = PondLog.workspaceSample(now: sampleDate)
+        }
+        showingSample.toggle()
+        selectedSpecies = nil
+        selectedHour = nil
+    }
+
+    private func scrollContents(now: Date) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 11) {
+                    Color.clear.frame(height: 0).accessibilityHidden(true).id("pond-top")
+                    switch tab {
+                    case 1: PondHeatmap(model: model, log: log, scope: scope, now: now, onInteraction: onHeatmapInteraction)
+                    case 2: PondAchievementView(model: model, log: log)
+                    case 3: PondSpeciesView(model: model, log: log, selected: $selectedSpecies)
+                    case 4: PondReportView(model: model, log: log, now: now, sample: isSample || pond.isPreview)
+                    default: overview(now: now)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .padding(.horizontal, 2).padding(.bottom, 7)
+            }
+            .scrollIndicators(.visible)
+            .onChange(of: tab) { _ in proxy.scrollTo("pond-top", anchor: .top) }
+            .onReceive(model.openPond) { _ in proxy.scrollTo("pond-top", anchor: .top) }
+        }
+    }
+
+    private func overview(now: Date) -> some View {
+        let data = log.data(for: scope, now: now)
+        let count = scope == .lifetime ? log.lifetime : data.total
+        let habits = Habits(day: data, career: scope == .lifetime ? log.career : nil)
+        return VStack(alignment: .leading, spacing: 11) {
+            summaryCard(count: count, data: data, habits: habits)
+            if count == 0 { emptyCard }
+            if count > 0 && data.total == 0 {
+                Text("这份旧记录只有累计总数，没有键位或时段明细。")
+                    .font(.caption).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
+            }
+            if habits.peakHour != nil { rhythm(hours: data.hours, now: now) }
+            if count > 0 { composition(habits) }
+            if !isSample && !pond.news.isEmpty { unlocks }
+            HStack(spacing: 6) {
+                Label("桌面鱼缸", systemImage: "fish").font(.caption)
+                Spacer()
+                if !pond.isPreview { CaiyuSwitch(model: model, label: "桌面鱼缸", isOn: $model.aquarium) }
+                else { Text("预览不改正式设置").font(.caption2).foregroundColor(model.muted) }
+            }
+            .padding(.horizontal, 2)
+            if let storageIssue = pond.storageIssue {
+                Label(storageIssue, systemImage: "externaldrive.badge.exclamationmark")
+                    .font(.caption).foregroundColor(model.pondWarmInk)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(9).background(model.apricot.opacity(0.10), in: RoundedRectangle(cornerRadius: 9))
+            }
+            Text("只在本机保存键位与时段汇总；不保存输入内容、顺序或应用名。")
+                .font(.caption).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func summaryCard(count: Int, data: PondLog.Day, habits: Habits) -> some View {
+        let leader = data.counts.max { $0.value < $1.value }?.key
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 6) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("KEYBOARD POND  ·  \(scope.title.uppercased())")
+                        .font(.system(size: 9, weight: .bold, design: .rounded))
+                        .tracking(1.15).foregroundColor(model.mint)
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        Text(count.formatted()).font(.system(size: 34, weight: .bold, design: .rounded))
+                            .monospacedDigit().lineLimit(1).minimumScaleFactor(0.58)
+                        Text("次记录").font(.caption).foregroundColor(model.muted)
+                    }.accessibilityElement(children: .combine)
+                    Text(leader.map { "最常用 · \(Pond.name($0, windows: model.keyboardLayout == 1))" } ?? "开始记录后，这里会出现你的键盘画像")
+                        .font(.caption.weight(.medium)).foregroundColor(model.muted)
+                }
+                Spacer(minLength: 0)
+                PondScene(light: model.light, stage: log.stage, companions: [], paused: !model.popoverVisible || reduced)
+                    .frame(width: 91, height: 67)
+                    .background(model.mint.opacity(model.light ? 0.07 : 0.08), in: RoundedRectangle(cornerRadius: 12))
+                    .accessibilityHidden(true)
+            }
+            HStack(spacing: 5) {
+                summaryMetric("键位覆盖", value: "\(habits.distinct) 键")
+                summaryMetric("常见类别", value: habits.parts.filter { $0.count > 0 }.max(by: { $0.count < $1.count })?.name ?? "—")
+                summaryMetric("进化", value: "Lv.\(log.stage + 1)")
+            }
+            HStack(spacing: 7) {
+                CaiyuProgress(model: model, value: log.progress, total: 1, height: 4).accessibilityHidden(true)
+                Text(log.next.map { "距 Lv.\(log.stage + 2) \(($0 - log.lifetime).formatted())" } ?? "已满级")
+                    .font(.system(size: 9, weight: .medium)).foregroundColor(model.muted).fixedSize()
+            }
+            Button { tab = 1 } label: { Label("查看键盘热力图", systemImage: "keyboard") }
+                .buttonStyle(PondActionStyle(model: model))
+                .accessibilityIdentifier("pond.open-heatmap")
+        }
+        .padding(12)
+        .background {
+            ZStack(alignment: .topTrailing) {
+                RoundedRectangle(cornerRadius: 16).fill(model.surface.opacity(model.light ? 0.96 : 0.92))
+                RadialGradient(colors: [model.mint.opacity(model.light ? 0.12 : 0.15), .clear],
+                               center: .topTrailing, startRadius: 2, endRadius: 180)
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+            }
+        }
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(model.mint.opacity(0.18), lineWidth: 1))
+        .accessibilityIdentifier("pond.overview.summary")
+    }
+
+    private func summaryMetric(_ label: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.system(size: 9)).foregroundColor(model.muted)
+            Text(value).font(.system(size: 11, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.75)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .caiyuCard(model, radius: 14, padding: 10, shadow: false)
-        .accessibilityElement(children: .combine)
+        .padding(.horizontal, 7).padding(.vertical, 6)
+        .background(model.mint.opacity(0.055), in: RoundedRectangle(cornerRadius: 8))
     }
 
-    private func growth(companions: [CGFloat]) -> some View {
-        let today = log.data(for: .today).total
-        let progress = model.dailyProgress(for: today)
-        let reached = today >= model.dailyGoal
-        return HStack(spacing: 8) {
-            PondScene(light: model.light, stage: log.stage, companions: companions, paused: !model.popoverVisible).frame(width: 126, height: 82)
-            VStack(alignment: .leading, spacing: 5) {
-                Text("Lv.\(log.stage + 1)  \(PondLog.titles[log.stage])").font(.headline).lineLimit(1).minimumScaleFactor(0.8)
-                Text("海域 · \(log.zone)\(ecologyNote())").font(.caption).foregroundColor(apricot).lineLimit(1).minimumScaleFactor(0.8)
-                CaiyuProgress(model: model, value: log.progress, total: 1, height: 5)
-                Text(log.next.map { "再敲 \($0 - log.lifetime) 次进化" } ?? "已满级 · 累计 \(log.lifetime) 次")
-                    .font(.caption).foregroundColor(model.muted).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
-                HStack(spacing: 6) {
-                    Text("今日目标").font(.system(size: 10, weight: .medium)).foregroundColor(model.muted)
-                    CaiyuProgress(model: model, value: Double(today), total: Double(model.dailyGoal), color: reached ? apricot : model.mint, height: 4)
-                    Menu {
-                        ForEach(Dashboard.dailyGoalOptions, id: \.self) { goal in
-                            Button {
-                                model.dailyGoal = goal
-                            } label: {
-                                if goal == model.dailyGoal { Label("\(goal) 次/天", systemImage: "checkmark") } else { Text("\(goal) 次/天") }
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 2) {
-                            Text(reached ? "已达标" : "\(Int((progress * 100).rounded()))%")
-                                .font(.system(size: 10, weight: .semibold, design: .rounded)).monospacedDigit()
-                            Image(systemName: "chevron.down").font(.system(size: 7, weight: .semibold))
-                        }
-                        .foregroundColor(reached ? apricot : model.mint)
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .help("每日目标 \(model.dailyGoal) 次 · 点击调整")
-                    .accessibilityLabel("每日目标 \(model.dailyGoal) 次，已完成 \(Int((progress * 100).rounded()))%")
-                }
-                .frame(height: 14)
-                Text("今日 \(today) 次 · 连击 \(log.career.streak) 天 · 活跃 \(log.career.activeDays) 天")
-                    .font(.caption2).foregroundColor(model.muted).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+    private var emptyCard: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Label("这个范围暂无记录", systemImage: "chart.bar.xaxis").font(.subheadline.weight(.semibold))
+            Text(pond.isPreview ? "当前显示空记录示例；可从试用选项恢复样本。" :
+                    pond.enabled ? "小鱼会随有效敲击成长。长按重复和系统安全输入不计。" :
+                    "没记录不等于没敲过。你可以先看示例，再决定是否授权统计。")
+                .font(.caption).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
+            if !pond.isPreview && !showingSample {
+                Button("查看示例") { toggleSample() }.buttonStyle(PondActionStyle(model: model))
             }
         }
-        .caiyuCard(model, radius: 16, padding: 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .caiyuCard(model, radius: 13, padding: 11, shadow: false)
     }
 
-    private func ecologyNote() -> String {
-        let unlocked = log.stage >= 7 ? "星海" : log.stage >= 6 ? "月光" : log.stage >= 5 ? "海星" : log.stage >= 4 ? "气泡" : log.stage >= 3 ? "珊瑚" : log.stage >= 2 ? "水草" : ""
-        return unlocked.isEmpty ? "" : " · 已解锁\(unlocked)"
-    }
-
-    private func leaderReport(_ leader: Int) -> String {
-        switch leader {
-        case 49: return "空格鱼领游，给每句话留一口氧气。"
-        case 36, 76: return "回车鱼领游，翻过一行又一行海浪。"
-        case 51, 117: return "橡皮鱼领游，把礁石慢慢磨成珍珠。"
-        case 54...62: return "组合键鱼领游，今天走的是快捷航线。"
-        case 123...126: return "方向鱼领游，鱼群正在探索新海域。"
-        default: return "\(Pond.name(leader)) 鱼领游，整片鱼塘都跟着它的节拍。"
-        }
-    }
-
-    private func chart(_ hours: [Int]) -> some View {
-        let peak = hours.max() ?? 0
-        let busiest = hours.firstIndex(of: peak) ?? 0
-        return VStack(spacing: 4) {
+    private func composition(_ habits: Habits) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
             HStack {
-                Label("敲击频率", systemImage: "waveform.path").font(.subheadline)
+                Label("按键构成", systemImage: "circle.grid.2x2").font(.subheadline.weight(.semibold))
                 Spacer()
-                Text(peak == 0 ? "按小时统计" : "高峰 \(busiest) 时 · \(peak) 次").foregroundColor(model.muted).font(.caption).monospacedDigit()
+                Text("\(habits.distinct) 个不同键位").font(.caption).foregroundColor(model.muted)
             }
-            HStack(alignment: .bottom, spacing: 4) {
+            ForEach(habits.parts.filter { $0.count > 0 }.sorted { $0.count > $1.count }.prefix(4)) { part in
+                VStack(spacing: 3) {
+                    HStack {
+                        Text(part.name)
+                        Spacer()
+                        Text("\(part.count.formatted()) · \(habits.percent(part.count).formatted(.number.precision(.fractionLength(0...1))))%")
+                            .monospacedDigit().foregroundColor(model.muted)
+                    }.font(.caption)
+                    GeometryReader { proxy in
+                        Capsule().fill(model.hairline)
+                            .overlay(alignment: .leading) {
+                                Capsule().fill(Color(hex: model.light ? part.light : part.dark))
+                                    .frame(width: max(2, proxy.size.width * min(1, CGFloat(part.count) / CGFloat(max(1, habits.total)))))
+                            }
+                    }.frame(height: 4).accessibilityHidden(true)
+                }
+            }
+        }
+        .caiyuCard(model, radius: 13, padding: 10, shadow: false)
+    }
+
+    private var unlocks: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("刚刚解锁").font(.caption.weight(.semibold))
+            ForEach(Array(pond.news.enumerated()), id: \.offset) { _, text in
+                Label(text, systemImage: "checkmark.seal").font(.caption).foregroundColor(model.pondWarmInk)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .caiyuCard(model, radius: 13, padding: 10, shadow: false)
+    }
+
+    private func rhythm(hours: [Int], now: Date) -> some View {
+        let high = hours.max() ?? 1
+        let peaks = hours.indices.filter { hours[$0] == high }
+        let shown = selectedHour ?? peaks.first
+        let shownNote: String = {
+            guard let shown else { return "暂无时段记录" }
+            if scope == .today && shown > Calendar.current.component(.hour, from: now) { return "\(shown) 时 · 尚未到达" }
+            if hours[shown] == 0 { return "\(shown) 时 · 无记录" }
+            if selectedHour == nil && peaks.count > 1 { return "\(peaks.count) 个时段并列峰值" }
+            return "\(shown) 时 · \(hours[shown].formatted()) 次"
+        }()
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Label(scope == .today ? "今日时段分布" : "时段分布", systemImage: "chart.bar.xaxis").font(.subheadline.weight(.semibold))
+                Spacer(minLength: 3)
+                Text(shownNote).font(.caption).monospacedDigit().foregroundColor(model.muted).lineLimit(1).minimumScaleFactor(0.75)
+            }
+            HStack(alignment: .bottom, spacing: 3) {
                 ForEach(hours.indices, id: \.self) { hour in
                     let count = hours[hour]
-                    RoundedRectangle(cornerRadius: 3).fill(count == 0 ? model.muted.opacity(0.3) : count == peak ? apricot : model.mint)
-                        .frame(height: count == 0 ? 3 : 5 + 27 * CGFloat(count) / CGFloat(max(1, peak)))
-                        .help("\(hour) 时 · \(count) 次").accessibilityLabel("\(hour) 时 \(count) 次")
-                }
-            }.frame(height: 32, alignment: .bottom)
-            HStack { Text("00"); Spacer(); Text("06"); Spacer(); Text("12"); Spacer(); Text("18"); Spacer(); Text("23") }
-                .font(.caption2).monospacedDigit().foregroundColor(model.muted)
-        }
-    }
-
-    // MARK: 报告
-
-    private var report: some View {
-        let week = log.data(for: .week)
-        let today = log.data(for: .today)
-        let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: Calendar.current.startOfDay(for: Date())).flatMap { log.days[$0] } ?? .init()
-        let habits = log.habits(for: .week)
-        let style = habits.style
-        let unlockedA = log.career.achievements.count
-        let unlockedS = log.career.species.count
-        let active = log.days.values.filter { $0.total > 0 }.count
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    tile("今日结算", "\(today.total)", today.total - yesterday.total == 0 ? "与昨天持平" : today.total > yesterday.total ? "较昨天 +\(today.total - yesterday.total)" : "较昨天 \(today.total - yesterday.total)")
-                    tile("近 7 天", "\(week.total)", active == 0 ? "还没有记录" : "日均 \(week.total / active) 次")
-                    tile("连续打卡", "\(log.career.streak)", "天 · 最长 \(log.career.bestStreak) 天")
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(style.title).font(.system(size: 14, weight: .semibold, design: .rounded))
-                    Text(style.detail).font(.system(size: 10.5)).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: 6) {
-                        tag(habits.chronotype)
-                        tag(habits.hand)
-                        tag("偏爱\(habits.row)")
-                        tag("键位覆盖 \(Int(habits.coverage * 100))%")
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .caiyuCard(model, radius: 14, padding: 10, shadow: false)
-                VStack(alignment: .leading, spacing: 7) {
-                    ForEach(habits.parts) { part in
-                        HStack(spacing: 8) {
-                            Text(part.name).font(.system(size: 11.5, weight: .medium)).frame(width: 44, alignment: .leading)
-                            GeometryReader { proxy in
-                                ZStack(alignment: .leading) {
-                                    Capsule().fill(model.muted.opacity(0.15))
-                                    Capsule().fill(Color(hex: model.light ? part.light : part.dark)).frame(width: proxy.size.width * part.share)
+                    Button { selectedHour = selectedHour == hour ? nil : hour } label: {
+                        VStack {
+                            Spacer(minLength: 0)
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(hour == selectedHour || selectedHour == nil && peaks.contains(hour) ? model.apricot : count > 0 ? model.mint : model.hairline)
+                                .frame(height: count == 0 ? 2 : 4 + 24 * CGFloat(count) / CGFloat(high))
+                                .overlay(alignment: .top) {
+                                    if hour == shown { Capsule().fill(model.ink).frame(height: 1) }
                                 }
-                            }.frame(height: 8)
-                            Text("\(part.count) · \(Int(part.share * 100))%").font(.system(size: 10.5)).monospacedDigit().foregroundColor(model.muted).frame(width: 84, alignment: .trailing)
-                        }.accessibilityElement(children: .combine)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .caiyuCard(model, radius: 14, padding: 10, shadow: false)
-                Text("修正率 \(Int(habits.correction))% · 组合键 \(Int(habits.shortcutRate))% · ⇧ 比例 \(Int(habits.shiftRate))%\n成就 \(unlockedA) / \(Achievement.all.count) · 鱼种 \(unlockedS) / \(Species.all.count) · 等级 Lv.\(log.stage + 1) \(PondLog.titles[log.stage])")
-                    .font(.system(size: 10.5)).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 2)
-                HStack(spacing: 8) {
-                    Button("保存周报图片") { saveReport(week: week, today: today) }
-                    if let reportURL {
-                        ShareLink(item: reportURL) { Label("分享", systemImage: "square.and.arrow.up") }
-                    }
-                    Spacer()
-                }
-                .controlSize(.small)
-                if !savedPath.isEmpty {
-                    Text("已保存：\(savedPath)").font(.caption).foregroundColor(model.mint).lineLimit(2)
-                }
-                Text("周报只有汇总数字，不含输入内容；图片生成后保存在桌面。")
-                    .font(.system(size: 10)).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 2)
-            }
-        }
-        .scrollIndicators(.visible)
-    }
-
-    private func tag(_ text: String) -> some View {
-        Text(text).font(.caption).padding(.horizontal, 7).padding(.vertical, 3)
-            .background(model.mint.opacity(0.14), in: Capsule()).foregroundColor(model.mint)
-            .lineLimit(1)
-    }
-
-    private func poster(week: PondLog.Day, today: PondLog.Day) -> some View {
-        ReportPoster(light: model.light, log: log, week: week, today: today)
-    }
-
-    private func prepareReport() {
-        guard reportURL == nil else { return }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("caiyu-weekly-report.png")
-        do {
-            try ReportExport.write(poster(week: log.data(for: .week), today: log.data(for: .today)), to: url)
-            reportURL = url
-        } catch {
-            reportURL = nil
-        }
-    }
-
-    private func saveReport(week: PondLog.Day, today: PondLog.Day) {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd-HHmm"
-        let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop/菜鱼周报-\(formatter.string(from: Date())).png")
-        do {
-            try ReportExport.write(poster(week: week, today: today), to: url)
-            savedPath = url.path
-            NSWorkspace.shared.activateFileViewerSelecting([url])
-        } catch {
-            savedPath = "保存失败：\(error.localizedDescription)"
-        }
-    }
-}
-
-/// 可分享的周报卡片，离线渲染成 PNG。
-struct ReportPoster: View {
-    let light: Bool
-    let log: PondLog
-    let week: PondLog.Day
-    let today: PondLog.Day
-
-    private var ink: Color { Color(hex: light ? 0x192849 : 0xF6F7FF) }
-    private var muted: Color { Color(hex: light ? 0x536887 : 0xB1BDDC) }
-    private var mint: Color { Color(hex: light ? 0x096F80 : 0x83EDDA) }
-    private var apricot: Color { Color(hex: light ? 0xED905E : 0xFFBF8E) }
-    private var surface: Color { Color(hex: light ? 0xFFFEFA : 0x1A2340) }
-
-    var body: some View {
-        let habits = log.habits(for: .week)
-        let style = habits.style
-        let ranking = week.counts.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.prefix(3)
-        let active = log.days.values.filter { $0.total > 0 }.count
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 10) {
-                Art.fish.resizable().scaledToFit().frame(width: 64)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("菜鱼周报").font(.system(size: 26, weight: .bold))
-                    Text(ReportPoster.range).font(.system(size: 13)).foregroundColor(muted)
-                }
-                Spacer()
-                VStack(alignment: .trailing, spacing: 3) {
-                    Text("Lv.\(log.stage + 1)").font(.system(size: 20, weight: .semibold)).foregroundColor(mint)
-                    Text(PondLog.titles[log.stage]).font(.system(size: 12)).foregroundColor(muted)
-                }
-            }
-            HStack(spacing: 12) {
-                metric("近 7 天敲击", "\(week.total)", "次")
-                metric("今日", "\(today.total)", "次")
-                metric("日均", active == 0 ? "0" : "\(week.total / active)", "次")
-                metric("连续打卡", "\(log.career.streak)", "天")
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                Text("我的键盘习惯").font(.system(size: 15, weight: .semibold))
-                Text(style.title).font(.system(size: 22, weight: .bold)).foregroundColor(mint)
-                Text(style.detail).font(.system(size: 13)).foregroundColor(muted)
-                HStack(spacing: 8) {
-                    ForEach([habits.chronotype, habits.hand, "偏爱\(habits.row)", "键位覆盖 \(Int(habits.coverage * 100))%", "修正率 \(Int(habits.correction))%"], id: \.self) { text in
-                        Text(text).font(.system(size: 11)).padding(.horizontal, 9).padding(.vertical, 4)
-                            .background(surface, in: Capsule()).foregroundColor(ink.opacity(0.8))
-                    }
-                }
-            }
-            .padding(16).frame(maxWidth: .infinity, alignment: .leading).background(surface.opacity(0.6), in: RoundedRectangle(cornerRadius: 18))
-            VStack(alignment: .leading, spacing: 10) {
-                Text("敲击构成").font(.system(size: 15, weight: .semibold))
-                ForEach(habits.parts) { part in
-                    HStack(spacing: 10) {
-                        Text(part.name).font(.system(size: 12)).frame(width: 44, alignment: .leading)
-                        GeometryReader { proxy in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(muted.opacity(0.15))
-                                Capsule().fill(Color(hex: light ? part.light : part.dark)).frame(width: proxy.size.width * part.share)
-                            }
-                        }.frame(height: 10)
-                        Text("\(part.count) · \(Int(part.share * 100))%").font(.system(size: 12)).monospacedDigit().foregroundColor(muted).frame(width: 96, alignment: .trailing)
-                    }
-                }
-            }
-            HStack(alignment: .top, spacing: 16) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("最常用").font(.system(size: 15, weight: .semibold))
-                    ForEach(Array(ranking.enumerated()), id: \.offset) { _, item in
-                        HStack(spacing: 6) {
-                            Image(systemName: "circle.fill").font(.system(size: 6)).foregroundColor(apricot)
-                            Text("\(Pond.name(item.key)) \(item.value) 次").font(.system(size: 12)).monospacedDigit()
                         }
+                        .frame(maxWidth: .infinity).frame(height: 30).contentShape(Rectangle())
                     }
-                    if ranking.isEmpty { Text("还没有记录").font(.system(size: 12)).foregroundColor(muted) }
-                }.frame(maxWidth: .infinity, alignment: .leading)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("鱼塘").font(.system(size: 15, weight: .semibold))
-                    Text("成就 \(log.career.achievements.count) / \(Achievement.all.count)").font(.system(size: 12)).monospacedDigit()
-                    Text("鱼种 \(log.career.species.count) / \(Species.all.count)").font(.system(size: 12)).monospacedDigit()
-                    Text("海域 \(log.zone)").font(.system(size: 12))
-                }.frame(maxWidth: .infinity, alignment: .leading)
+                    .buttonStyle(.plain).help("\(hour) 时 · \(count.formatted()) 次")
+                    .accessibilityLabel("\(hour) 时，\(count.formatted()) 次")
+                    .accessibilityAddTraits(hour == shown ? .isSelected : [])
+                }
             }
-            HStack {
-                Text("菜鱼小助手 · 本机生成，只含统计数字").font(.system(size: 11)).foregroundColor(muted)
-                Spacer()
-                Text(ReportPoster.stamp).font(.system(size: 11)).foregroundColor(muted)
-            }
+            HStack { Text("00"); Spacer(); Text("06"); Spacer(); Text("12"); Spacer(); Text("18"); Spacer(); Text("23") }
+                .font(.caption2).monospacedDigit().foregroundColor(model.muted).accessibilityHidden(true)
         }
-        .padding(28)
-        .foregroundColor(ink)
-        .background(Color(hex: light ? 0xF7F9FC : 0x121A32))
-        .environment(\.colorScheme, light ? .light : .dark)
-    }
-
-    private func metric(_ title: String, _ value: String, _ unit: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.system(size: 11)).foregroundColor(muted)
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(value).font(.system(size: 24, weight: .bold)).monospacedDigit()
-                Text(unit).font(.system(size: 11)).foregroundColor(muted)
-            }
-        }.frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private static let formatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "M月d日"
-        return formatter
-    }()
-
-    private static var range: String {
-        let today = Calendar.current.startOfDay(for: Date())
-        let start = Calendar.current.date(byAdding: .day, value: -6, to: today)!
-        return "\(formatter.string(from: start)) – \(formatter.string(from: today))"
-    }
-
-    private static var stamp: String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy.MM.dd 生成"
-        return formatter.string(from: Date())
+        .caiyuCard(model, radius: 13, padding: 11, shadow: false)
     }
 }
 
-enum ReportExport {
-    static let size = CGSize(width: 560, height: 720)
+/// 鱼塘操作按钮：实心前景对比、独立于选中态的键盘描边和减弱动态。
+struct PondActionStyle: ButtonStyle {
+    let model: Monitor
+    var prominent = false
 
-    static func write(_ view: some View, to url: URL, scale: CGFloat = 2) throws {
-        let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
-        host.frame = CGRect(origin: .zero, size: size)
-        host.layoutSubtreeIfNeeded()
-        guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale),
-                                            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                                            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { throw CocoaError(.fileWriteUnknown) }
-        host.cacheDisplay(in: host.bounds, to: bitmap)
-        guard let data = bitmap.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
-        try data.write(to: url, options: .atomic)
+    func makeBody(configuration: Configuration) -> some View {
+        ActionLabel(model: model, prominent: prominent, configuration: configuration)
+    }
+
+    private struct ActionLabel: View {
+        @ObservedObject var model: Monitor
+        let prominent: Bool
+        let configuration: Configuration
+        @Environment(\.isFocused) private var focused
+
+        var body: some View {
+            configuration.label
+                .font(.system(size: 11, weight: .semibold))
+                .padding(.horizontal, 8).frame(minHeight: 27)
+                .foregroundColor(prominent && model.light ? .white : prominent ? Color(hex: 0x10273D) : model.mint)
+                .background(prominent ? model.mint : model.mint.opacity(configuration.isPressed ? 0.16 : 0.08), in: RoundedRectangle(cornerRadius: 7))
+                .overlay(RoundedRectangle(cornerRadius: 7).stroke(focused ? model.ink : prominent ? .clear : model.hairline, lineWidth: focused ? 2 : 1))
+                .contentShape(RoundedRectangle(cornerRadius: 7))
+        }
     }
 }

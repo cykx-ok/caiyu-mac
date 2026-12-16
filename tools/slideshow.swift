@@ -3,7 +3,7 @@ import ImageIO
 import UniformTypeIdentifiers
 
 /// 用 `--check` 渲染的截图合成一张界面轮播 GIF（无需录屏权限）。
-/// 用法：swiftc -O tools/slideshow.swift -o build/slideshow && ./build/slideshow build screenshots/demo.gif
+/// 用法：./build/slideshow build screenshots/demo.gif [pond|insights]
 
 struct Slide {
     let file: String
@@ -13,13 +13,13 @@ struct Slide {
 
 let root = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "build"
 let output = CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : "screenshots/demo.gif"
-let slides: [Slide] = [
+let general: [Slide] = [
+    Slide(file: "night-insights.png", caption: "电脑状态 · 网络吞吐与本机活动", width: 520),
     Slide(file: "day-0.png", caption: "电池 · 健康度与养护建议", width: 520),
     Slide(file: "day-clipboard.png", caption: "剪贴板 · 置顶、搜索与一键复制", width: 520),
     Slide(file: "day-2.png", caption: "组件 · 四个桌面小组件", width: 520),
     Slide(file: "day-widget-resource.png", caption: "系统资源卡片", width: 468),
-    Slide(file: "day-widget-pond.png", caption: "今日鱼塘 · 每日目标进度与 24 小时节奏", width: 468),
-    Slide(file: "day-widget-pond-goal.png", caption: "今日鱼塘 · 目标达成后的杏色进度环", width: 468),
+    Slide(file: "day-widget-pond.png", caption: "今日鱼塘 · 常用键与 24 小时节奏", width: 468),
     Slide(file: "day-widget-clock.png", caption: "桌面时钟 · 问候与今日进度", width: 468),
     Slide(file: "day-aquarium.png", caption: "桌面鱼缸 · 会游动的小鱼", width: 468),
     Slide(file: "day-3.png", caption: "风扇 · 转速趋势、预设与临时加速", width: 520),
@@ -28,6 +28,39 @@ let slides: [Slide] = [
     Slide(file: "day-7.png", caption: "热力图 · Mac / Windows 键盘布局", width: 520),
     Slide(file: "day-9.png", caption: "图鉴 · 14 种鱼", width: 520),
 ]
+let slides: [Slide]
+switch CommandLine.arguments.dropFirst(3).first {
+case "pond":
+    slides = [
+        Slide(file: "night-6.png", caption: "键盘鱼塘 · 回顾累计记录", width: 520),
+        Slide(file: "day-7.png", caption: "Mac 键盘 · 查看各键分布", width: 520),
+        Slide(file: "night-11.png", caption: "Windows 布局 · 切换修饰键", width: 520),
+        Slide(file: "day-8.png", caption: "成就 · 自然解锁", width: 520),
+        Slide(file: "night-9.png", caption: "图鉴 · 收藏海洋伙伴", width: 520),
+        Slide(file: "day-10.png", caption: "周报 · 回看近七天", width: 520),
+        Slide(file: "report-night.png", caption: "导出周报 · 分享统计摘要", width: 530),
+    ]
+case "insights":
+    slides = [
+        Slide(file: "day-insights-off.png", caption: "活动统计 · 按需开启", width: 520),
+        Slide(file: "sea-insights.png", caption: "今日 · 用机节奏与开屏次数", width: 520),
+        Slide(file: "day-apps.png", caption: "应用 · 标记工作应用", width: 520),
+        Slide(file: "sea-network.png", caption: "网络 · 实时吞吐与流量汇总", width: 520),
+        Slide(file: "day-insights-settings.png", caption: "设置 · 把菜单栏切换为网速", width: 520),
+    ]
+case "current":
+    slides = [
+        Slide(file: "sea-insights.png", caption: "今日 · 活跃时段与开屏次数", width: 520),
+        Slide(file: "day-apps.png", caption: "应用 · 前台用时与切换排行", width: 520),
+        Slide(file: "sea-network.png", caption: "网络 · 实时网速与流量变化", width: 520),
+        Slide(file: "sea-276-heatmap.png", caption: "键盘热力图 · 窄屏 Mac 布局", width: 490),
+        Slide(file: "day-356-overview.png", caption: "工作台 · 累计成长与今日统计", width: 470),
+        Slide(file: "day-356-achievements.png", caption: "成就 · 按累计记录自然解锁", width: 470),
+        Slide(file: "sea-356-collection.png", caption: "海洋图鉴 · 14 种原创鱼类", width: 470),
+        Slide(file: "day-widget.png", caption: "桌面鱼塘 · 今日敲击与常用键", width: 470),
+    ]
+default: slides = general
+}
 
 let width = 640
 let height = 960
@@ -115,7 +148,7 @@ func render(_ slide: Slide) -> CGImage? {
     let captionSize = caption.size(withAttributes: captionAttrs)
     caption.draw(at: NSPoint(x: (CGFloat(width) - captionSize.width) / 2, y: 42), withAttributes: captionAttrs)
 
-    let brand = "菜鱼小助手 · Caiyu Assistant" as NSString
+    let brand = "菜鱼 Mac 小助手 · Caiyu Mac Assistant" as NSString
     let brandAttrs: [NSAttributedString.Key: Any] = [
         .font: NSFont.systemFont(ofSize: 11, weight: .medium),
         .foregroundColor: NSColor(calibratedWhite: 0.82, alpha: 0.58),
@@ -144,13 +177,14 @@ func blend(_ a: CGImage, _ b: CGImage, _ alpha: CGFloat) -> CGImage? {
 }
 
 let frames = slides.compactMap(render)
-guard !frames.isEmpty else {
-    fputs("no frames rendered\n", stderr)
+guard frames.count == slides.count else {
+    fputs("incomplete slide set\n", stderr)
     exit(1)
 }
 let outURL = URL(fileURLWithPath: output)
 try? FileManager.default.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-guard let destination = CGImageDestinationCreateWithURL(outURL as CFURL, UTType.gif.identifier as CFString, frames.count * 5, nil) else {
+let fadeSteps = 3
+guard let destination = CGImageDestinationCreateWithURL(outURL as CFURL, UTType.gif.identifier as CFString, frames.count * (fadeSteps + 1), nil) else {
     fputs("cannot create gif destination\n", stderr)
     exit(1)
 }
@@ -168,7 +202,6 @@ func add(_ image: CGImage, delay: Double) {
 }
 
 let hold = 1.8
-let fadeSteps = 3
 let fadeDelay = 0.08
 for (index, frame) in frames.enumerated() {
     add(frame, delay: hold)

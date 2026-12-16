@@ -24,13 +24,11 @@ render('current', '400 146 840 220', wave)
 
 iconset = Path('build/Caiyu.iconset')
 iconset.mkdir(exist_ok=True)
-icon = xml.Element(namespace + 'svg', viewBox='700 -80 500 500')
-icon.append(source.find(namespace + 'defs'))
-xml.SubElement(icon, namespace + 'rect', x='742', y='-38', width='416', height='416', rx='94', fill='url(#sky)')
-icon.append(source.find('.//*[@class="fish"]'))
+icon = Path('images/cy-c-tide-v1.png')
+subprocess.run(['rsvg-convert', '-w', '36', '-o', resources / 'MenuFish.png', 'images/MenuFish.svg'], check=True)
 for size in (16, 32, 128, 256, 512):
     for factor in (1, 2):
         suffix = '@2x' if factor == 2 else ''
         output = iconset / f'icon_{size}x{size}{suffix}.png'
-        subprocess.run(['rsvg-convert', '-w', str(size * factor), '-o', output], input=xml.tostring(icon), check=True)
+        subprocess.run(['sips', '-Z', str(size * factor), icon, '--out', output], check=True, stdout=subprocess.DEVNULL)
 subprocess.run(['iconutil', '-c', 'icns', iconset, '-o', resources / 'Caiyu.icns'], check=True)

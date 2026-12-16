@@ -1,284 +1,522 @@
+import AppKit
 import SwiftUI
 
-/// ANSI 布局，每行总宽 15 个单位，功能行 13 个单位靠左。Mac 与 Windows 只差底行和几个键名。
-enum KeyboardLayout {
-    struct Key {
-        let code: Int
-        let units: CGFloat
-        let label: String
-    }
-
-    private static func row(_ items: [(Int, CGFloat, String)]) -> [Key] {
-        items.map { Key(code: $0.0, units: $0.1, label: $0.2) }
-    }
-
-    static func rows(windows: Bool) -> [[Key]] {
-        let delete = windows ? "退格" : "删除"
-        let shift = windows ? "Shift" : "⇧"
-        return [
-            row([(53, 1, "esc"), (122, 1, "F1"), (120, 1, "F2"), (99, 1, "F3"), (118, 1, "F4"), (96, 1, "F5"), (97, 1, "F6"),
-                 (98, 1, "F7"), (100, 1, "F8"), (101, 1, "F9"), (109, 1, "F10"), (103, 1, "F11"), (111, 1, "F12")]),
-            row([(50, 1, "`"), (18, 1, "1"), (19, 1, "2"), (20, 1, "3"), (21, 1, "4"), (22, 1, "5"), (23, 1, "6"), (24, 1, "7"),
-                 (25, 1, "8"), (26, 1, "9"), (27, 1, "0"), (28, 1, "-"), (29, 1, "="), (51, 2, delete)]),
-            row([(48, 1.5, "Tab"), (12, 1, "Q"), (13, 1, "W"), (14, 1, "E"), (15, 1, "R"), (16, 1, "Y"), (17, 1, "T"), (31, 1, "O"),
-                 (32, 1, "U"), (34, 1, "I"), (35, 1, "P"), (33, 1, "["), (30, 1, "]"), (42, 1.5, "\\")]),
-            row([(57, 1.75, "Caps"), (0, 1, "A"), (1, 1, "S"), (2, 1, "D"), (3, 1, "F"), (4, 1, "H"), (5, 1, "G"), (37, 1, "L"),
-                 (38, 1, "J"), (39, 1, "'"), (40, 1, "K"), (41, 1, ";"), (36, 2.25, "回车")]),
-            row([(56, 2.25, shift), (6, 1, "Z"), (7, 1, "X"), (8, 1, "C"), (9, 1, "V"), (11, 1, "B"), (45, 1, "N"), (46, 1, "M"),
-                 (43, 1, ","), (47, 1, "."), (44, 1, "/"), (60, 2.75, shift)]),
-            windows
-                ? row([(59, 1.25, "Ctrl"), (55, 1.25, "Win"), (58, 1.25, "Alt"), (49, 4.5, "空格"), (61, 1.25, "Alt"), (63, 1.25, "Fn"),
-                       (62, 1.25, "Ctrl"), (123, 1, "←"), (126, 1, "↑"), (124, 1, "→")])
-                : row([(63, 1, "fn"), (59, 1, "⌃"), (58, 1.25, "⌥"), (55, 1.25, "⌘"), (49, 5, "空格"), (55, 1.25, "⌘"), (61, 1.25, "⌥"),
-                       (123, 1, "←"), (126, 1, "↑"), (124, 1, "→")]),
-        ]
-    }
-}
-
-/// 整块键盘按次数点亮，最热的键换成杏色。
 struct PondHeatmap: View {
     @ObservedObject var model: Monitor
     let log: PondLog
     let scope: PondLog.Range
+    var now: Date = Date()
+    /// 只观察真实键区焦点与选择；不主动抢焦点，也不因数据刷新而回调。
+    var onInteraction: ((Bool, Int?) -> Void)? = nil
 
-    private var day: PondLog.Day { log.data(for: scope) }
-    private var apricot: Color { Color(hex: model.light ? 0xED905E : 0xFFBF8E) }
+    @State private var interaction = Interaction()
+    @State private var showAllRanks = false
+    @State private var locationRequest: LocationRequest?
+    @FocusState private var gridHasFocus: Bool
+    @FocusState private var focusedRank: Int?
+    @FocusState private var rankingToggleFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var systemReduced
+    @Environment(\.pondStaticPreview) private var staticPreview
+
+    private struct Interaction: Equatable {
+        var focused = false
+        var selected: Int?
+    }
+
+    private struct LocationRequest: Equatable {
+        let code: Int
+        let isOnLayout: Bool
+        private let id = UUID()
+    }
+
+    private var windows: Bool { model.keyboardLayout == 1 }
+    private var reduced: Bool { systemReduced || staticPreview }
 
     var body: some View {
-        let day = self.day
-        let habits = log.habits(for: scope)
-        let peak = day.counts.values.max() ?? 0
-        let hottest = day.counts.max { $0.value == $1.value ? $0.key > $1.key : $0.value < $1.value }?.key
-        return VStack(spacing: 7) {
-            HStack {
-                Text("键盘布局").font(.caption).foregroundColor(model.muted)
-                CaiyuSegmented(
-                    model: model,
-                    options: [("Mac", 0), ("Windows", 1)],
-                    selection: $model.keyboardLayout,
-                    compact: true
-                )
-                .frame(width: 132)
-                Spacer()
-                Text("共 \(day.total) 次").font(.caption).monospacedDigit().foregroundColor(model.muted)
-            }
-            keyboard(counts: day.counts, peak: peak)
+        let snapshot = PondHeatmapSnapshot(counts: log.data(for: scope, now: now).counts, windows: windows)
+        return VStack(alignment: .leading, spacing: 9) {
+            header(snapshot)
+            coverage(snapshot)
+            keyboard(snapshot)
+            detail(snapshot)
+                .background {
+                    ScrollAnchor(request: locationRequest?.isOnLayout == false ? locationRequest : nil)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+            heatLegend(snapshot)
+            ranking(snapshot)
+            Text(mappingNote).font(.caption).foregroundColor(model.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .foregroundColor(model.ink)
+        .onChange(of: interaction) { onInteraction?($0.focused, $0.selected) }
+        .transaction {
+            if reduced { $0.animation = nil; $0.disablesAnimations = true }
+        }
+    }
+
+    private func header(_ snapshot: PondHeatmapSnapshot) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                HStack(spacing: 3) {
-                    Text("少").font(.caption2).foregroundColor(model.muted)
-                    ForEach(0..<5) { level in
-                        RoundedRectangle(cornerRadius: 2).fill((model.mint).opacity(0.2 + 0.2 * Double(level))).frame(width: 12, height: 8)
-                    }
-                    Text("多").font(.caption2).foregroundColor(model.muted)
-                }
-                Spacer()
-                if let hottest { Text("最热 \(Pond.name(hottest)) · \(peak) 次").font(.caption).monospacedDigit().foregroundColor(apricot) }
+                Text("键盘布局").font(.headline).lineLimit(1).minimumScaleFactor(0.76)
+                Spacer(minLength: 3)
+                layoutPicker
+                focusButton
             }
-            HStack {
-                stat("覆盖", "\(day.counts.count)/\(Pond.names.count)")
-                stat("左手", habits.left + habits.right > 0 ? "\(Int(habits.percent(habits.left)))%" : "—")
-                stat("右手", habits.left + habits.right > 0 ? "\(Int(habits.percent(habits.right)))%" : "—")
-                stat("共用", "\(Int(habits.percent(max(0, habits.total - habits.left - habits.right))))%")
-                stat("偏爱", habits.row == "行排待观察" ? "—" : habits.row)
-            }
-            ranking(day.counts)
-            Text("颜色按当前范围内的次数点亮；左右 ⌘ / Win 共用一个键位码，无法区分。")
-                .font(.caption2).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    /// 前五名键位的柱状排行，补足热力图下方的空间。
-    private func ranking(_ counts: [Int: Int]) -> some View {
-        let top = counts.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.prefix(5)
-        let peak = max(1, top.first?.value ?? 1)
-        return Group {
-            if top.isEmpty {
-                EmptyView()
-            } else {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("键位排行 · 前 5").font(.caption).foregroundColor(model.muted)
-                    HStack(alignment: .bottom, spacing: 10) {
-                        ForEach(Array(top.enumerated()), id: \.offset) { _, item in
-                            VStack(spacing: 4) {
-                                Text("\(item.value)").font(.caption2).monospacedDigit().foregroundColor(model.ink).lineLimit(1).minimumScaleFactor(0.7)
-                                RoundedRectangle(cornerRadius: 4)
-                                    .fill(item.value == peak ? apricot : model.mint)
-                                    .frame(height: 8 + 30 * CGFloat(item.value) / CGFloat(peak))
-                                Text(Pond.name(item.key)).font(.caption2).foregroundColor(model.muted).lineLimit(1).minimumScaleFactor(0.6)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .accessibilityElement(children: .combine)
-                        }
-                    }
-                }
-                .caiyuCard(model, radius: 14, padding: 10, shadow: false)
+            Text("\(scope.title) · \(snapshot.total.formatted()) 次按键")
+                .font(.caption).monospacedDigit().foregroundColor(model.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            if scope == .lifetime && log.lifetime != snapshot.total {
+                Text(snapshot.total == 0 ? "旧存档只有累计成长总数，没有键位明细。" :
+                        "此处只用现有键位明细，不等同于累计成长总数。")
+                    .font(.caption2).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
-    private func stat(_ title: String, _ value: String) -> some View {
-        HStack(spacing: 4) {
-            Text(title).foregroundColor(model.muted)
-            Text(value).fontWeight(.semibold).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
-        }.frame(maxWidth: .infinity)
+    private var focusButton: some View {
+        Button { gridHasFocus = true } label: { Label("选键", systemImage: "viewfinder") }
+            .buttonStyle(PondActionStyle(model: model))
+            .keyboardShortcut("h", modifiers: [.command, .shift])
+            .help("把键盘焦点移到键区（⌘⇧H）")
+            .accessibilityLabel("进入热力图键区")
+            .accessibilityIdentifier("pond.heatmap.enter-grid")
+            .fixedSize()
     }
 
-    private func keyboard(counts: [Int: Int], peak: Int) -> some View {
-        let rows = KeyboardLayout.rows(windows: model.keyboardLayout == 1)
-        return GeometryReader { proxy in
-            let unit = (proxy.size.width - 2 * 14) / 15
-            VStack(spacing: 3) {
-                ForEach(rows.indices, id: \.self) { index in
-                    HStack(spacing: 2) {
-                        ForEach(Array(rows[index].enumerated()), id: \.offset) { _, key in
-                            if key.code == 126 {
-                                VStack(spacing: 1) {
-                                    cell(KeyboardLayout.Key(code: 126, units: 1, label: "↑"), counts: counts, peak: peak, unit: unit, height: 11)
-                                    cell(KeyboardLayout.Key(code: 125, units: 1, label: "↓"), counts: counts, peak: peak, unit: unit, height: 11)
-                                }
-                            } else {
-                                cell(key, counts: counts, peak: peak, unit: unit, height: 23)
-                            }
-                        }
-                    }
-                }
-            }
+    private var layoutPicker: some View {
+        CaiyuSegmented(model: model, options: [("Mac", 0), ("Windows", 1)], selection: $model.keyboardLayout, compact: true)
+            .frame(width: 114)
+            .accessibilityLabel("键盘布局")
+    }
+
+    private func coverage(_ snapshot: PondHeatmapSnapshot) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("当前布局覆盖 \(snapshot.covered) / \(snapshot.layoutKeyCount) 键")
+                .fontWeight(.semibold)
+            Text("布局外：\(snapshot.outsideKeyCount) 个键位 · \(snapshot.outsidePresses.formatted()) 次")
+                .foregroundColor(model.muted)
         }
-        .frame(height: 6 * 23 + 5 * 3)
-    }
-
-    private func cell(_ key: KeyboardLayout.Key, counts: [Int: Int], peak: Int, unit: CGFloat, height: CGFloat) -> some View {
-        let count = counts[key.code] ?? 0
-        let level = count == 0 || peak == 0 ? 0 : 0.2 + 0.8 * (Double(count) / Double(peak)).squareRoot()
-        let hot = count > 0 && count == peak
-        let fill: Color = count == 0 ? model.muted.opacity(0.12) : (hot ? apricot : model.mint).opacity(level)
-        let text: Color = count == 0 ? model.muted : level > 0.55 ? (model.light ? .white : Color(hex: 0x10273D)) : model.ink
-        let percent = counts.values.reduce(0, +) == 0 ? 0 : Double(count) / Double(counts.values.reduce(0, +)) * 100
-        return ZStack {
-            RoundedRectangle(cornerRadius: 4).fill(fill)
-            VStack(spacing: 0) {
-                Text(key.label).font(.system(size: key.units > 1.5 ? 8.5 : 8, weight: hot ? .bold : .regular)).foregroundColor(text).lineLimit(1).minimumScaleFactor(0.6)
-                if height > 15 {
-                    Text(count == 0 ? "" : abbreviated(count)).font(.system(size: 7)).monospacedDigit().foregroundColor(text.opacity(0.85))
-                }
-            }
-        }
-        .frame(width: key.units * unit - 2, height: height)
-        .help("\(Pond.name(key.code)) · \(count) 次\(percent > 0 ? String(format: "（%.1f%%）", percent) : "")")
-        .accessibilityLabel("\(Pond.name(key.code)) \(count) 次")
-    }
-
-    private func abbreviated(_ count: Int) -> String {
-        if count >= 10000 { return String(format: "%.1f万", Double(count) / 10000) }
-        if count >= 1000 { return String(format: "%.1fk", Double(count) / 1000) }
-        return "\(count)"
-    }
-}
-
-struct AchievementList: View {
-    @ObservedObject var model: Monitor
-    let log: PondLog
-
-    private var apricot: Color { Color(hex: model.light ? 0xED905E : 0xFFBF8E) }
-    private static let formatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "M月d日解锁"
-        return formatter
-    }()
-
-    var body: some View {
-        let unlocked = Achievement.all.filter { log.career.achievements[$0.id] != nil }.count
-        return VStack(spacing: 6) {
-            HStack {
-                Text("已解锁 \(unlocked) / \(Achievement.all.count)").font(.caption).foregroundColor(model.muted)
-                Spacer()
-                Text("按累计记录，不随 7 天窗口清零").font(.caption2).foregroundColor(model.muted)
-            }
-            ScrollView {
-                VStack(spacing: 6) {
-                    ForEach(Achievement.all) { item in row(item) }
-                }
-            }
-        }
-    }
-
-    private func row(_ item: Achievement) -> some View {
-        let value = min(item.goal, item.value(log))
-        let date = log.career.achievements[item.id]
-        return HStack(spacing: 10) {
-            Image(systemName: item.icon).font(.system(size: 15, weight: .semibold))
-                .foregroundColor(date == nil ? model.muted : apricot).frame(width: 24)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text(item.title).fontWeight(date == nil ? .regular : .semibold)
-                    Spacer()
-                    Text(date.map { Self.formatter.string(from: $0) } ?? "\(value) / \(item.goal)")
-                        .font(.caption).monospacedDigit().foregroundColor(model.muted)
-                }
-                CaiyuProgress(model: model, value: Double(value), total: Double(item.goal), color: date == nil ? model.mint : apricot, height: 5)
-                Text(item.detail).font(.caption2).foregroundColor(model.muted)
-            }
-        }
-        .caiyuCard(model, radius: 12, padding: 8, shadow: false)
-        .opacity(date == nil ? 0.85 : 1)
+        .font(.caption).monospacedDigit()
+        .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("pond.heatmap.coverage")
     }
-}
 
-struct SpeciesGrid: View {
-    @ObservedObject var model: Monitor
-    let log: PondLog
-    @Binding var selected: String?
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 4)
-    private static let formatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "M月d日解锁"
-        return formatter
-    }()
-
-    var body: some View {
-        let unlocked = Species.all.filter { log.career.species[$0.id] != nil }.count
-        return VStack(spacing: 6) {
-            Text("已解锁 \(unlocked) / \(Species.all.count) · 不同习惯吸引不同鱼种，点卡片看解锁条件")
-                .font(.caption).foregroundColor(model.muted).frame(maxWidth: .infinity, alignment: .leading)
-            LazyVGrid(columns: columns, spacing: 8) {
-                ForEach(Species.all) { item in card(item) }
+    private func keyboard(_ snapshot: PondHeatmapSnapshot) -> some View {
+        let layout = snapshot.layout
+        return VStack(alignment: .leading, spacing: 3) {
+            ScrollViewReader { proxy in
+                GeometryReader { geometry in
+                    let viewport = geometry.size.width
+                    let width = layout.contentWidth(for: viewport)
+                    ScrollView(.horizontal) {
+                        KeyCanvas(diagram: layout, width: width) {
+                            ForEach(layout.positions) { key in
+                                let frame = layout.frame(for: key, width: width)
+                                keycap(key, snapshot: snapshot)
+                                    .frame(width: frame.width, height: frame.height)
+                                    .layoutValue(key: KeyPosition.self, value: key)
+                                    .id(key.code)
+                            }
+                        }
+                        .environment(\.layoutDirection, .leftToRight)
+                        .padding(.bottom, width > viewport ? 8 : 0)
+                    }
+                    .scrollIndicators(width > viewport ? .visible : .hidden, axes: .horizontal)
+                }
+                .frame(height: layout.height + 16)
+                .background {
+                    ScrollAnchor(request: locationRequest?.isOnLayout == true ? locationRequest : nil)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+                .focusable()
+                .focused($gridHasFocus)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("键盘热力图键区")
+                .accessibilityValue(Text(gridValue(snapshot)))
+                .accessibilityHint("方向键移动并选择；Tab 或 Shift Tab 离开键区。")
+                .accessibilityIdentifier("pond.heatmap.grid")
+                .onMoveCommand { command in
+                    if gridHasFocus { move(command, in: snapshot, proxy: proxy) }
+                }
+                .onChange(of: gridHasFocus) { focused in
+                    var next = interaction
+                    next.focused = focused
+                    if focused {
+                        if next.selected.flatMap({ layout.position(for: $0) }) == nil {
+                            next.selected = KeyboardLayout.defaultCode
+                        }
+                        if let code = next.selected { reveal(code, in: layout, with: proxy) }
+                    }
+                    interaction = next
+                }
+                .onChange(of: locationRequest) { request in
+                    if let request, request.isOnLayout { reveal(request.code, in: layout, with: proxy) }
+                }
             }
-            if let id = selected, let item = Species.all.first(where: { $0.id == id }) {
-                detail(item)
+            GeometryReader { geometry in
+                let scrolls = layout.contentWidth(for: geometry.size.width) > geometry.size.width
+                Text(scrolls ? "↔ 横向滚动 · ⌘⇧H 进入 · 方向键选键" : "⌘⇧H 进入 · 方向键选键 · Tab 离开")
+                    .font(.system(size: 11)).foregroundColor(scrolls ? model.mint : model.muted)
+                    .lineLimit(1).minimumScaleFactor(0.9)
+            }.frame(height: 16)
+        }
+    }
+
+    private struct KeyPosition: LayoutValueKey { static let defaultValue: KeyboardLayout.Position? = nil }
+
+    /// 外层纵向 ScrollView 由工作台持有；滚动请求通过实际在该视口内的 AppKit 锚点定位。
+    private struct ScrollAnchor: NSViewRepresentable {
+        let request: LocationRequest?
+
+        final class AnchorView: NSView {
+            var lastRequest: LocationRequest?
+
+            func reveal() {
+                guard let scroll = enclosingScrollView else { return }
+                let clip = scroll.contentView
+                let rect = clip.convert(bounds, from: self)
+                let y = clip.isFlipped ? rect.minY - 4 : rect.maxY - clip.bounds.height + 4
+                let target = clip.bounds.offsetBy(dx: 0, dy: y - clip.bounds.minY)
+                clip.scroll(to: clip.constrainBoundsRect(target).origin)
+                scroll.reflectScrolledClipView(clip)
+            }
+        }
+
+        func makeNSView(context: Context) -> AnchorView { AnchorView() }
+
+        func updateNSView(_ view: AnchorView, context: Context) {
+            guard request != view.lastRequest else { return }
+            view.lastRequest = request
+            guard let request else { return }
+            DispatchQueue.main.async { [weak view] in
+                guard let view, view.lastRequest == request, view.window != nil else { return }
+                view.reveal()
+            }
+        }
+
+        static func dismantleNSView(_ view: AnchorView, coordinator: ()) { view.lastRequest = nil }
+    }
+
+    /// 不用 position 修饰键帽，以便 ScrollViewReader 拿到各键真实的滚动目标矩形。
+    private struct KeyCanvas: Layout {
+        let diagram: KeyboardLayout.Diagram
+        let width: CGFloat
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            CGSize(width: width, height: diagram.height)
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            for subview in subviews {
+                guard let key = subview[KeyPosition.self] else { continue }
+                let frame = diagram.frame(for: key, width: width)
+                subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                              anchor: .topLeading, proposal: ProposedViewSize(frame.size))
             }
         }
     }
 
-    private func card(_ item: Species) -> some View {
-        let date = log.career.species[item.id]
-        return Button { selected = item.id } label: {
-            VStack(spacing: 3) {
-                FishGlyph(kind: item.kind, skin: Color(hex: model.light ? item.light : item.dark), fin: Color(hex: item.fin), size: 46, spots: item.spots)
-                    .saturation(date == nil ? 0 : 1).opacity(date == nil ? 0.3 : 1)
-                Text(date == nil ? "？？？" : item.name).font(.system(size: 10)).lineLimit(1).minimumScaleFactor(0.7).foregroundColor(model.ink)
+    private func keycap(_ key: KeyboardLayout.Position, snapshot: PondHeatmapSnapshot) -> some View {
+        let code = key.code
+        let selected = interaction.selected == code
+        let focused = gridHasFocus && selected
+        let level = snapshot.heatLevel(for: code) ?? 0
+        let count = snapshot.count(for: code)
+        let shape = RoundedRectangle(cornerRadius: key.band == .full ? 5 : 3, style: .continuous)
+        let title = name(code)
+        let peak = level == 5
+        let spoken = keyValue(code, snapshot: snapshot)
+        return VStack(spacing: 0) {
+            if key.band == .full {
+                Text(verbatim: key.label).font(.system(size: 9.5, weight: peak ? .bold : .medium))
+                    .lineLimit(1).minimumScaleFactor(0.75)
+                HStack(spacing: 1) {
+                    if peak { Image(systemName: "star.fill").font(.system(size: 5)) }
+                    Text(verbatim: shortCount(count)).font(.system(size: 7.5)).monospacedDigit()
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                }
+            } else {
+                HStack(spacing: 1) {
+                    Text(verbatim: key.label).font(.system(size: 9, weight: peak ? .bold : .medium))
+                    Text(verbatim: peak ? "★" : shortCount(count)).font(.system(size: 6.5)).monospacedDigit()
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                }
             }
-            .frame(maxWidth: .infinity).padding(.vertical, 12)
-            .caiyuCard(model, radius: 12, padding: 0, shadow: false)
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(selected == item.id ? model.mint : .clear, lineWidth: 1.5))
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(item.name)，\(date == nil ? "未解锁，" + item.hint : "已解锁")")
+        .padding(.horizontal, 2)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(shape.fill(fill(level)))
+        .overlay {
+            shape.strokeBorder(focused ? model.ink : selected ? model.mint : model.ink.opacity(0.28),
+                               style: StrokeStyle(lineWidth: focused ? 2 : selected ? 1.5 : 0.75,
+                                                  dash: selected && !focused ? [2, 1] : []))
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            select(code)
+            gridHasFocus = true
+        }
+        .help("\(title) · \(spoken)")
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityLabel(Text(title))
+        .accessibilityValue(Text(spoken))
+        .accessibilityAction { select(code) }
+        .accessibilityIdentifier("pond.heatmap.key.\(code)")
     }
 
-    private func detail(_ item: Species) -> some View {
-        let date = log.career.species[item.id]
-        let value = min(item.goal, item.value(log))
-        return VStack(alignment: .leading, spacing: 4) {
-            Text(date.map { "\(item.name) · \(Self.formatter.string(from: $0)) 解锁" } ?? "\(item.name) · \(item.hint)")
-                .font(.caption).fontWeight(.semibold)
-            if date == nil {
-                CaiyuProgress(model: model, value: Double(value), total: Double(item.goal), height: 5)
-                Text("\(value) / \(item.goal)").font(.caption2).monospacedDigit().foregroundColor(model.muted)
+    private func reveal(_ code: Int, in layout: KeyboardLayout.Diagram, with proxy: ScrollViewProxy) {
+        if layout.position(for: code) != nil { proxy.scrollTo(code, anchor: .center) }
+    }
+
+    private func move(_ command: MoveCommandDirection, in snapshot: PondHeatmapSnapshot, proxy: ScrollViewProxy) {
+        let direction: KeyboardLayout.Direction
+        switch command {
+        case .left: direction = .left
+        case .right: direction = .right
+        case .up: direction = .up
+        case .down: direction = .down
+        @unknown default: return
+        }
+        let layout = snapshot.layout
+        let next: Int
+        if let code = interaction.selected, layout.position(for: code) != nil {
+            guard let neighbor = layout.neighbor(from: code, toward: direction) else { return }
+            next = neighbor
+        } else {
+            // 切换布局不覆盖已选详情；若原键无键帽，下一个方向命令才回到 A。
+            next = KeyboardLayout.defaultCode
+        }
+        select(next)
+        reveal(next, in: layout, with: proxy)
+        if NSWorkspace.shared.isVoiceOverEnabled, let app = NSApp {
+            NSAccessibility.post(element: app, notification: .announcementRequested, userInfo: [
+                .announcement: "\(name(next))，\(keyValue(next, snapshot: snapshot))",
+                .priority: NSAccessibilityPriorityLevel.medium.rawValue,
+            ])
+        }
+    }
+
+    private func select(_ code: Int) {
+        if interaction.selected != code { interaction.selected = code }
+    }
+
+    private func heatLegend(_ snapshot: PondHeatmapSnapshot) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if snapshot.total == 0 {
+                Text("此范围暂无按键记录。仍可选择键位查看类别。").foregroundColor(model.muted)
+            } else {
+                let ties = snapshot.peakCodes.count
+                Text(ties > 1 ? "全范围峰值 \(snapshot.peak.formatted()) 次 · \(ties) 键并列"
+                     : "全范围峰值 \(snapshot.peak.formatted()) 次 · \(snapshot.peakCodes.first.map(name) ?? "")")
+                    .fontWeight(.semibold).accessibilityIdentifier("pond.heatmap.peak")
+                if snapshot.layoutPeak == 0 {
+                    Text("此范围的记录均在布局外。").foregroundColor(model.muted)
+                }
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 5) { heatScale; scaleCaption(snapshot).fixedSize() }
+                VStack(alignment: .leading, spacing: 3) { heatScale; scaleCaption(snapshot) }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(snapshot.layoutPeak == 0 ? "布局内无峰值。"
+                : "星号标记布局内峰值，\(snapshot.layoutPeak) 次，共 \(snapshot.layoutPeakCodes.count) 键。")
+        }
+        .font(.caption2).monospacedDigit()
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var heatScale: some View {
+        HStack(spacing: 4) {
+            Text("0 次")
+            ForEach(0..<6) { level in
+                RoundedRectangle(cornerRadius: 2).fill(fill(level)).frame(width: 9, height: 7)
+                    .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(model.ink.opacity(0.3)))
+            }
+            Text("相对次数 ↑")
+        }
+        .foregroundColor(model.muted)
+    }
+
+    private func scaleCaption(_ snapshot: PondHeatmapSnapshot) -> some View {
+        let peak = snapshot.layoutPeak
+        return Text(peak == 0 ? "布局内无峰值" : "★ 布局内峰值 \(peak.formatted()) 次 · \(snapshot.layoutPeakCodes.count) 键")
+            .foregroundColor(model.muted)
+    }
+
+    private func detail(_ snapshot: PondHeatmapSnapshot) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("键位详情").font(.caption).fontWeight(.semibold).accessibilityAddTraits(.isHeader)
+            if let code = interaction.selected {
+                let outside = snapshot.layout.position(for: code) == nil
+                Text("\(name(code)) · 键码 \(code)").font(.subheadline.weight(.semibold))
+                Text("\(snapshot.count(for: code).formatted()) 次 · \(shareText(code, snapshot: snapshot))")
+                    .font(.caption).monospacedDigit()
+                Text("类别：\(Pond.keyCategory(code)) · 区域：\(zone(code)) · \(status(code, snapshot: snapshot))")
+                    .font(.caption2).foregroundColor(model.muted)
+                if outside {
+                    Text("布局外：没有可定位的键帽，次数不分摊给其他键位。")
+                        .font(.caption2).foregroundColor(model.muted)
+                }
+            } else {
+                Text("点选键帽或排行，查看准确次数、占比和类别。")
+                    .font(.caption).foregroundColor(model.muted)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .caiyuCard(model, radius: 10, padding: 8, shadow: false)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("pond.heatmap.detail")
+    }
+
+    private func ranking(_ snapshot: PondHeatmapSnapshot) -> some View {
+        let preview = snapshot.leadingRanks(5)
+        let entries = showAllRanks ? snapshot.ranking[...] : preview
+        return VStack(alignment: .leading, spacing: 3) {
+            Text("键位排行 · 含布局外").font(.caption).fontWeight(.semibold).accessibilityAddTraits(.isHeader)
+            if snapshot.ranking.isEmpty {
+                Text("暂无排行").font(.caption2).foregroundColor(model.muted)
+            } else {
+                LazyVStack(spacing: 2) {
+                    ForEach(entries) { entry in
+                        rankRow(entry, snapshot: snapshot)
+                    }
+                }
+                if snapshot.ranking.count > preview.count {
+                    Button(showAllRanks ? "收起排行" : "查看全部 \(snapshot.ranking.count) 个键位") {
+                        showAllRanks.toggle()
+                    }
+                    .font(.caption).buttonStyle(.link)
+                    .focused($rankingToggleFocused)
+                    .overlay(RoundedRectangle(cornerRadius: 4)
+                        .strokeBorder(rankingToggleFocused ? model.ink : .clear, lineWidth: 1.5))
+                    .accessibilityIdentifier("pond.heatmap.ranking.expand")
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .caiyuCard(model, radius: 12, padding: 8, shadow: false)
+        .caiyuCard(model, radius: 10, padding: 8, shadow: false)
     }
+
+    private func rankRow(_ entry: PondHeatmapSnapshot.RankedKey, snapshot: PondHeatmapSnapshot) -> some View {
+        let code = entry.code
+        let selected = interaction.selected == code
+        let location = entry.isOnLayout ? "定位" : "布局外"
+        let marker = selected ? "已选中 · \(location)" : location
+        let title = "\(entry.rank). \(name(code))"
+        let count = "\(entry.count.formatted()) 次"
+        return Button {
+            select(code)
+            locationRequest = LocationRequest(code: code, isOnLayout: entry.isOnLayout)
+        } label: {
+            HStack(spacing: 5) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        Text(title).fontWeight(.medium).fixedSize()
+                        Spacer(minLength: 0)
+                        Text(count).monospacedDigit().fixedSize()
+                        Text(marker).font(.caption2).foregroundColor(model.muted).fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title).fontWeight(.medium)
+                        Text("\(count) · \(marker)").monospacedDigit()
+                    }
+                }
+                if entry.rank == 1 {
+                    Image(systemName: "star.fill").font(.system(size: 8))
+                        .foregroundColor(model.pondWarmInk).accessibilityHidden(true)
+                }
+            }
+            .font(.caption).foregroundColor(model.ink)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 5).padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focused($focusedRank, equals: code)
+        .background(selected ? model.mint.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 5))
+        .overlay(RoundedRectangle(cornerRadius: 5)
+            .strokeBorder(focusedRank == code ? model.ink : .clear, lineWidth: 1.5))
+        .accessibilityLabel(Text("第 \(entry.rank) 名，\(name(code))"))
+        .accessibilityValue(Text(keyValue(code, snapshot: snapshot)))
+        .accessibilityHint(entry.isOnLayout ? "定位到键盘上的键帽。" : "查看详情；当前布局没有对应键帽。")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("pond.heatmap.rank.\(code)")
+    }
+
+    private var mappingNote: String {
+        let labels = windows ? "左 / 右 Win" : "左 / 右 ⌘"
+        return "ANSI 紧凑示意 · \(labels) 按 macOS 键码 55 / 54 分开显示；未上报或重映射的实体键无法反推。"
+    }
+
+    private func name(_ code: Int) -> String {
+        switch code {
+        case 123: return "左方向键"
+        case 124: return "右方向键"
+        case 125: return "下方向键"
+        case 126: return "上方向键"
+        default: return Pond.name(code, windows: windows)
+        }
+    }
+
+    private func zone(_ code: Int) -> String {
+        switch Pond.keyZone(code) {
+        case .left: return "左区"
+        case .right: return "右区"
+        case .both: return "共用 / 未分区"
+        }
+    }
+
+    private func status(_ code: Int, snapshot: PondHeatmapSnapshot) -> String {
+        switch snapshot.activity(for: code) {
+        case .zero: return "未记录"
+        case .peak(let tied): return tied ? "全范围并列峰值" : "全范围峰值"
+        case .active:
+            if snapshot.heatLevel(for: code) == 5 {
+                return snapshot.layoutPeakCodes.count > 1 ? "布局内并列峰值" : "布局内峰值"
+            }
+            return "已记录"
+        }
+    }
+
+    private func shareText(_ code: Int, snapshot: PondHeatmapSnapshot) -> String {
+        guard let share = snapshot.share(for: code) else { return "无记录，无法计算占比" }
+        let count = snapshot.count(for: code)
+        let percent: String
+        if count > 0 && share < Decimal(sign: .plus, exponent: -4, significand: 1) {
+            percent = "<0.01%"
+        } else if count < snapshot.total && share > Decimal(sign: .plus, exponent: -4, significand: 9999) {
+            percent = ">99.99%"
+        } else {
+            percent = share.formatted(.percent.precision(.fractionLength(0...2)))
+        }
+        return "占 \(percent)（\(count.formatted()) / \(snapshot.total.formatted())）"
+    }
+
+    private func keyValue(_ code: Int, snapshot: PondHeatmapSnapshot) -> String {
+        let location = snapshot.layout.position(for: code) == nil ? "，布局外" : ""
+        return "\(snapshot.count(for: code).formatted()) 次，\(shareText(code, snapshot: snapshot))，"
+            + "\(Pond.keyCategory(code))，\(zone(code))，\(status(code, snapshot: snapshot))\(location)"
+    }
+
+    private func gridValue(_ snapshot: PondHeatmapSnapshot) -> String {
+        guard let code = interaction.selected else { return "未选键；进入时从 A 开始。" }
+        return "已选 \(name(code))，键码 \(code)，\(keyValue(code, snapshot: snapshot))"
+    }
+
+    private func shortCount(_ count: Int) -> String {
+        if count >= 10_000 { return "\(count / 10_000)万" }
+        if count >= 1_000 { return "\(count / 1_000)k" }
+        return String(count)
+    }
+
+    private func fill(_ level: Int) -> Color { Color(hex: (model.light ? Self.dayFills : Self.nightFills)[level]) }
+    private static let dayFills = [0xEFF3F7, 0xE1F4F1, 0xBDEBE2, 0x86D8C9, 0x76CDBE, 0xF7CEB1]
+    private static let nightFills = [0x26324D, 0x24443F, 0x285950, 0x306B60, 0x367867, 0x75462F]
 }

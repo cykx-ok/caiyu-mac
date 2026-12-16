@@ -8,7 +8,7 @@ enum Charge {
     static func apply(_ target: Int, model: Monitor) {
         guard options.contains(target), !model.applying else { return }
         guard AXIsProcessTrusted() else {
-            model.message = "请在「辅助功能」允许菜鱼小助手，再点一次。也可手动设置。"
+            model.message = "请在「辅助功能」允许菜鱼 Mac 小助手，再点一次。也可手动设置。"
             NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
             return
         }

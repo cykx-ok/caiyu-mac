@@ -3,6 +3,7 @@ import SwiftUI
 /// 桌面资源卡片：CPU / 内存 / 磁盘环形仪表，底部显示网络与电量。
 struct ResourceCard: View {
     @ObservedObject var model: Monitor
+    @Environment(\.accessibilityReduceMotion) private var reduced
 
     private var status: (text: String, color: Color) {
         if let cpu = model.usage.cpu, cpu >= 88 { return ("负载偏高", model.coral) }
@@ -27,8 +28,8 @@ struct ResourceCard: View {
             }
             Divider().opacity(0.45)
             HStack(spacing: 12) {
-                WidgetBadge(icon: "arrow.down", text: Usage.rate(model.usage.networkDown), color: model.mint)
-                WidgetBadge(icon: "arrow.up", text: Usage.rate(model.usage.networkUp), color: model.sky)
+                WidgetBadge(icon: "arrow.down", text: model.speedText(model.usage.networkDown), color: model.mint)
+                WidgetBadge(icon: "arrow.up", text: model.speedText(model.usage.networkUp), color: model.sky)
                 Spacer()
                 WidgetBadge(icon: "battery.75", text: model.power.charge, color: model.muted)
             }
@@ -60,7 +61,7 @@ struct ResourceCard: View {
                     .trim(from: 0, to: progress)
                     .stroke(color, style: StrokeStyle(lineWidth: 5, lineCap: .round))
                     .rotationEffect(.degrees(-90))
-                    .animation(.easeOut(duration: 0.4), value: progress)
+                    .animation(reduced ? nil : .easeOut(duration: 0.4), value: progress)
                 Text(value.map { "\($0)%" } ?? "—")
                     .font(.system(size: 15, weight: .semibold, design: .rounded)).monospacedDigit()
             }.frame(width: 56, height: 56)
@@ -71,54 +72,65 @@ struct ResourceCard: View {
     }
 }
 
-/// 桌面上独立的「今日鱼塘」小组件：等级进度、今日敲击与 24 小时节奏。
+/// 桌面键盘记录卡：展示自然累计与当天时段分布，不提供每日目标。
 struct PondWidget: View {
     @ObservedObject var model: Monitor
     @ObservedObject var pond: Pond
+    var fixedDate: Date?
+    var width: CGFloat? = 356
+    var desktopInteraction = false
+    @Environment(\.accessibilityReduceMotion) private var systemReduced
+    @Environment(\.pondStaticPreview) private var staticPreview
+    private var reduced: Bool { systemReduced || staticPreview }
 
     var body: some View {
+        if let fixedDate { content(now: fixedDate) }
+        else {
+            TimelineView(.periodic(from: .now, by: 60)) { context in content(now: context.date) }
+        }
+    }
+
+    private func content(now: Date) -> some View {
         let log = pond.log
-        let today = log.data(for: .today)
+        let today = log.data(for: .today, now: now)
         let peak = max(1, today.hours.max() ?? 1)
         let leader = today.counts.max { $0.value == $1.value ? $0.key > $1.key : $0.value < $1.value }?.key
-        let progress = model.dailyProgress(for: today.total)
-        let reached = today.total >= model.dailyGoal
-        let ringStyle: AnyShapeStyle = reached ? AnyShapeStyle(model.apricot) : AnyShapeStyle(model.accent)
-        HStack(spacing: 13) {
-            ZStack(alignment: .bottomTrailing) {
-                ZStack {
-                    Circle().stroke(model.mint.opacity(0.16), lineWidth: 5)
-                    Circle()
-                        .trim(from: 0, to: max(0.03, progress))
-                        .stroke(ringStyle, style: StrokeStyle(lineWidth: 5, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                        .animation(.easeOut(duration: 0.4), value: progress)
-                    Art.fish.resizable().scaledToFit().frame(width: 40)
-                }.frame(width: 72, height: 72)
-                if reached {
-                    Image(systemName: "checkmark.seal.fill")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(model.apricot)
-                        .padding(2)
-                        .background(model.surface, in: Circle())
-                        .offset(x: 2, y: 2)
+        return HStack(spacing: 13) {
+            ZStack {
+                PondScene(light: model.light, stage: log.stage, companions: [], paused: reduced)
+                    .frame(width: 72, height: 54)
+                    .background(model.mint.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+            }
+            .overlay {
+                if desktopInteraction {
+                    PondWidgetDragRegion().help("拖动鱼塘图案移动桌面卡").accessibilityHidden(true)
                 }
             }
+            .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Text("今日鱼塘").font(.system(size: 13, weight: .semibold, design: .rounded))
-                    Text("Lv.\(log.stage + 1) · \(PondLog.titles[log.stage])").font(.system(size: 10.5, weight: .medium)).foregroundColor(model.mint).lineLimit(1)
+                    Text("今日键盘记录").font(.system(size: 13, weight: .semibold, design: .rounded))
+                    Text("Lv.\(log.stage + 1)").font(.system(size: 10.5, weight: .medium)).foregroundColor(model.mint).lineLimit(1)
                     Spacer(minLength: 2)
-                    Text("连击 \(log.career.streak) 天").font(.system(size: 10)).foregroundColor(model.muted).monospacedDigit()
-                }
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text("\(today.total)").font(.system(size: 25, weight: .bold, design: .rounded)).monospacedDigit()
-                    Text("/ \(model.dailyGoal.formatted())").font(.system(size: 10.5, weight: .medium)).foregroundColor(reached ? model.apricot : model.muted).monospacedDigit()
-                    Spacer(minLength: 2)
-                    if let leader {
-                        WidgetBadge(icon: "fish", text: "领游 \(Pond.name(leader))", color: model.muted)
+                    if let open = model.revealTodayHeatmap {
+                        if desktopInteraction {
+                            PondWidgetOpenButton(light: model.light, open: open).frame(width: 73, height: 27)
+                        } else {
+                            Button(action: open) { Label("热力图", systemImage: "keyboard") }
+                                .buttonStyle(PondActionStyle(model: model))
+                                .help("打开鱼塘的今日热力图")
+                                .accessibilityLabel("查看今日热力图")
+                                .accessibilityIdentifier("pond.widget.today-heatmap")
+                        }
                     }
                 }
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(today.total.formatted()).font(.system(size: 24, weight: .bold, design: .rounded)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                    Text("次").font(.system(size: 10.5, weight: .medium)).foregroundColor(model.muted)
+                    Spacer(minLength: 2)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("今日键盘记录 \(today.total) 次，等级 \(log.stage + 1)")
                 HStack(alignment: .bottom, spacing: 2) {
                     ForEach(today.hours.indices, id: \.self) { hour in
                         let count = today.hours[hour]
@@ -129,10 +141,16 @@ struct PondWidget: View {
                     }
                 }
                 .frame(height: 16, alignment: .bottom)
+                .accessibilityHidden(true)
+                HStack(spacing: 4) {
+                    Text(PondLog.titles[log.stage])
+                    Spacer(minLength: 2)
+                    if let leader { Text("最常用 \(Pond.name(leader, windows: model.keyboardLayout == 1))") }
+                }.font(.caption2).foregroundColor(model.muted).lineLimit(1).minimumScaleFactor(0.8)
             }
         }
         .padding(14)
-        .frame(width: 356, height: 140)
+        .frame(width: width, height: 140)
         .foregroundColor(model.ink)
         .background {
             ZStack {
@@ -144,10 +162,74 @@ struct PondWidget: View {
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(model.hairline, lineWidth: 1))
         .shadow(color: .black.opacity(model.light ? 0.08 : 0.28), radius: 14, x: 0, y: 6)
         .environment(\.colorScheme, model.light ? .light : .dark)
-        .allowsHitTesting(false)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("今日鱼塘，等级 \(log.stage + 1)，今日敲击 \(today.total) 次，目标 \(model.dailyGoal) 次，连击 \(log.career.streak) 天")
+        .accessibilityElement(children: .contain)
     }
+}
+
+/// 只在独立桌面面板上使用。第一次点击可用，但面板不会成为 key window。
+struct PondWidgetOpenButton: NSViewRepresentable {
+    let light: Bool
+    let open: () -> Void
+
+    final class Control: NSButton {
+        var open: (() -> Void)?
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override var mouseDownCanMoveWindow: Bool { false }
+        @objc func showHeatmap() { open?() }
+    }
+
+    func makeNSView(context: Context) -> Control {
+        let button = Control(frame: .zero)
+        button.title = "热力图"
+        button.bezelStyle = .rounded
+        button.controlSize = .small
+        button.image = NSImage(systemSymbolName: "keyboard", accessibilityDescription: nil)
+        button.imagePosition = .imageLeading
+        button.toolTip = "打开鱼塘的今日热力图"
+        button.setAccessibilityLabel("查看今日热力图")
+        button.setAccessibilityIdentifier("pond.widget.today-heatmap")
+        button.target = button
+        button.action = #selector(Control.showHeatmap)
+        return button
+    }
+
+    func updateNSView(_ button: Control, context: Context) {
+        button.open = open
+        button.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
+    }
+}
+
+/// SwiftUI 渲染层不一定允许背景拖窗。这块独立区域只接收面板内的鼠标事件。
+struct PondWidgetDragRegion: NSViewRepresentable {
+    final class Surface: NSView {
+        private var start: (pointer: NSPoint, origin: NSPoint)?
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override var mouseDownCanMoveWindow: Bool { false }
+
+        override func mouseDown(with event: NSEvent) {
+            guard let window, window.isMovable else { return }
+            start = (window.convertPoint(toScreen: event.locationInWindow), window.frame.origin)
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let window, let start else { return }
+            let pointer = window.convertPoint(toScreen: event.locationInWindow)
+            window.setFrameOrigin(NSPoint(x: start.origin.x + pointer.x - start.pointer.x,
+                                          y: start.origin.y + pointer.y - start.pointer.y))
+        }
+
+        override func mouseUp(with event: NSEvent) { start = nil }
+    }
+
+    func makeNSView(context: Context) -> Surface { Surface() }
+    func updateNSView(_ nsView: Surface, context: Context) {}
+}
+
+final class PondDesktopPanel: NSPanel {
+    static let size = NSSize(width: 356, height: 140)
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
 }
 
 /// 桌面时钟小组件：大号时间、问候语与今日进度环，每 30 秒刷新一次。
@@ -287,7 +369,7 @@ struct WidgetCenterView: View {
                 StatusChip(text: "\(activeCount) / 4 已开启", icon: nil, color: activeCount > 0 ? model.mint : model.muted)
             }
             widgetRow(icon: "waveform.path.ecg", color: model.mint, title: "系统资源卡片", detail: "CPU、内存、磁盘、网络与电量", isOn: $model.card)
-            widgetRow(icon: "chart.bar.xaxis", color: model.sky, title: "今日鱼塘", detail: "等级进度、今日目标与 24 小时节奏", isOn: $model.pondWidget)
+            widgetRow(icon: "chart.bar.xaxis", color: model.sky, title: "今日鱼塘", detail: "累计等级、常用键与 24 小时节奏", isOn: $model.pondWidget)
             widgetRow(icon: "fish", color: model.apricot, title: "桌面鱼缸", detail: "会游动的小鱼、水草和气泡", isOn: $model.aquarium)
             widgetRow(icon: "clock", color: model.mint, title: "桌面时钟", detail: "大号时间、日期问候与今日进度", isOn: $model.clockWidget)
             HStack(spacing: 9) {

@@ -22,6 +22,7 @@ struct Dashboard: View {
     @Binding var pondTab: Int
     @State private var search = ""
     @State private var showSettings: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduced
 
     init(model: Monitor, page: Binding<Int>, pondTab: Binding<Int>, startSettings: Bool = false) {
         _model = ObservedObject(wrappedValue: model)
@@ -31,11 +32,13 @@ struct Dashboard: View {
     }
 
     static let baseHeight: CGFloat = 456
-    static let pondHeight: CGFloat = 580
-    static let dailyGoalOptions = [5000, 8000, 12000, 20000]
-
+    static let pondHeight: CGFloat = 608
+    static func size(for page: Int) -> NSSize {
+        let height = page == 5 ? pondHeight : page == 6 ? 584 : baseHeight
+        return NSSize(width: 396, height: height + 40)
+    }
     private var height: CGFloat {
-        showSettings ? Self.baseHeight : (page == 5 ? Self.pondHeight : Self.baseHeight)
+        Self.size(for: page).height - 40
     }
 
     var body: some View {
@@ -53,6 +56,7 @@ struct Dashboard: View {
                     case 3: FanView(model: model, fan: model.fan)
                     case 4: TemperatureView(model: model)
                     case 5: PondView(model: model, pond: model.pond, tab: $pondTab)
+                    case 6: MacInsightsView(model: model)
                     default: battery
                     }
                 }
@@ -65,35 +69,39 @@ struct Dashboard: View {
         .foregroundColor(model.ink)
         .background { CanvasBackdrop(model: model) }
         .environment(\.colorScheme, model.light ? .light : .dark)
-        .animation(.easeOut(duration: 0.18), value: page)
-        .animation(.easeOut(duration: 0.2), value: showSettings)
+        .animation(reduced ? nil : .easeOut(duration: 0.18), value: page)
+        .animation(reduced ? nil : .easeOut(duration: 0.2), value: showSettings)
         .onReceive(model.openPond) { page = 5; showSettings = false }
+        .onReceive(model.openInsights) { page = 6; showSettings = false }
+        .onReceive(model.openClipboard) { page = 1; showSettings = false }
     }
 
     private var header: some View {
         HStack(spacing: 10) {
             ZStack {
                 RoundedRectangle(cornerRadius: 11, style: .continuous).fill(model.mint.opacity(model.light ? 0.12 : 0.15))
-                Art.fish.resizable().scaledToFit().frame(width: 28)
+                if page == 5 && !showSettings {
+                    Image(systemName: "keyboard").font(.system(size: 16, weight: .semibold)).foregroundColor(model.mint)
+                } else { Art.fish.resizable().scaledToFit().frame(width: 28) }
             }
             .frame(width: 36, height: 36)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
-                Text(showSettings ? "设置" : "菜鱼小助手")
+                Text(showSettings ? "设置" : "菜鱼 Mac 小助手")
                     .font(.system(size: 19, weight: .bold, design: .rounded))
                 Text(showSettings ? "偏好、组件与数据" : "本地运行 · 数据留在本机")
                     .font(.system(size: 10)).foregroundColor(model.muted)
             }
             Spacer()
             HeaderIconButton(model: model, icon: showSettings ? "chevron.left" : "gearshape", active: showSettings, help: showSettings ? "返回" : "设置") {
-                withAnimation(.easeInOut(duration: 0.18)) { showSettings.toggle() }
+                withAnimation(reduced ? nil : .easeInOut(duration: 0.18)) { showSettings.toggle() }
             }
             .keyboardShortcut(",", modifiers: .command)
             HeaderIconButton(model: model, icon: model.light ? "moon.stars.fill" : "sun.max.fill", help: model.light ? "切换到深海" : "切换到日间") {
                 model.light.toggle()
             }
             .keyboardShortcut("d", modifiers: .command)
-            HeaderIconButton(model: model, icon: "power", help: "退出菜鱼小助手") {
+            HeaderIconButton(model: model, icon: "power", help: "退出菜鱼 Mac 小助手") {
                 NSApp.terminate(nil)
             }
             .keyboardShortcut("q", modifiers: .command)
@@ -132,7 +140,7 @@ struct Dashboard: View {
                         .trim(from: 0, to: min(1, max(0, chargeValue / 100)))
                         .stroke(model.accent, style: StrokeStyle(lineWidth: 8, lineCap: .round))
                         .rotationEffect(.degrees(-90))
-                        .animation(.easeOut(duration: 0.5), value: chargeValue)
+                        .animation(reduced ? nil : .easeOut(duration: 0.5), value: chargeValue)
                     VStack(spacing: 0) {
                         Text(model.power.charge).font(.system(size: 23, weight: .bold, design: .rounded)).monospacedDigit()
                         Text("电量").font(.system(size: 10)).foregroundColor(model.muted)

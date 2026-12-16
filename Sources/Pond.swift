@@ -15,6 +15,10 @@ struct PondLog: Codable {
             counts = try container.decodeIfPresent([Int: Int].self, forKey: .counts) ?? [:]
             hours = try container.decodeIfPresent([Int].self, forKey: .hours) ?? Array(repeating: 0, count: 24)
             shortcuts = try container.decodeIfPresent(Int.self, forKey: .shortcuts) ?? 0
+            guard hours.count == 24, PondLog.validBuckets(hours), PondLog.validCounter(shortcuts),
+                  PondLog.validCounts(counts) else {
+                throw DecodingError.dataCorruptedError(forKey: .counts, in: container, debugDescription: "键位或时段统计无效")
+            }
         }
 
         mutating func merge(_ other: Day) {
@@ -24,7 +28,7 @@ struct PondLog: Codable {
         }
     }
 
-    /// 不随 7 天窗口裁剪的累计统计：键位次数、时段、活跃天、连击与解锁时间。
+    /// 不随 7 天窗口裁剪的累计统计。旧版归档字段只用于解码兼容。
     struct Career: Codable {
         var keys: [Int: Int] = [:]
         var hours = Array(repeating: 0, count: 24)
@@ -55,17 +59,31 @@ struct PondLog: Codable {
             shortcuts = try container.decodeIfPresent(Int.self, forKey: .shortcuts) ?? 0
             achievements = try container.decodeIfPresent([String: Date].self, forKey: .achievements) ?? [:]
             species = try container.decodeIfPresent([String: Date].self, forKey: .species) ?? [:]
+            guard hours.count == 24, weekdays.count == 7, PondLog.validBuckets(hours), PondLog.validBuckets(weekdays),
+                  [activeDays, bestDay, streak, bestStreak, shortcuts].allSatisfy(PondLog.validCounter), PondLog.validCounts(keys) else {
+                throw DecodingError.dataCorruptedError(forKey: .keys, in: container, debugDescription: "累计键位或时段统计无效")
+            }
         }
     }
 
-    enum Range { case today, week, lifetime }
+    enum Range: Int, CaseIterable {
+        case today, week, lifetime
+
+        var title: String {
+            switch self {
+            case .today: return "今日"
+            case .week: return "近 7 天"
+            case .lifetime: return "累计"
+            }
+        }
+    }
 
     var days: [Date: Day] = [:]
     var lifetime = 0
     var career = Career()
 
-    static let milestones = [0, 100, 500, 2000, 5000, 15000, 50000, 100000, 300000, 1000000]
-    static let titles = ["泡泡鱼苗", "薄荷小鱼", "珊瑚探险家", "追浪飞鱼", "星光领航员", "深海大鱼", "月光鲸", "星海守护鲸", "远古巨鲸", "百万星海鲸"]
+    static let milestones = [0, 50, 200, 600, 1500, 3500, 7000, 14000, 28000, 50000]
+    static let titles = ["泡泡鱼苗", "薄荷小鱼", "珊瑚探险家", "追浪飞鱼", "星光领航员", "深海旅鱼", "月光鲸", "星海守护鲸", "极光鲸", "星海漫游鲸"]
     static let zones = ["浅滩", "珊瑚礁", "海草林", "月光带", "星海"]
 
     var stage: Int { Self.milestones.lastIndex { lifetime >= $0 } ?? 0 }
@@ -82,8 +100,25 @@ struct PondLog: Codable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         days = try container.decodeIfPresent([Date: Day].self, forKey: .days) ?? [:]
-        lifetime = try container.decodeIfPresent(Int.self, forKey: .lifetime) ?? 0
         career = try container.decodeIfPresent(Career.self, forKey: .career) ?? Career()
+        let careerTotal = career.keys.values.reduce(0, +)
+        let recentTotal = days.values.reduce(0) { $0 + $1.total }
+        lifetime = try container.decodeIfPresent(Int.self, forKey: .lifetime) ?? max(careerTotal, recentTotal)
+        guard Self.validCounter(lifetime) else {
+            throw DecodingError.dataCorruptedError(forKey: .lifetime, in: container, debugDescription: "累计次数无效")
+        }
+    }
+
+    // 备份可来自旧版本；允许缺字段，但不接受会令索引或加总失效的字段。
+    private static func validCounts(_ counts: [Int: Int]) -> Bool {
+        counts.allSatisfy { UInt16(exactly: $0.key) != nil && validCounter($0.value) }
+    }
+
+    // 按单桶设上限，即便合并了两份键位不同的备份，最大 7 天、65,536 种物理码的加总也不会溢出。
+    private static func validCounter(_ value: Int) -> Bool { (0...Int.max / 1_048_576).contains(value) }
+
+    private static func validBuckets(_ counts: some Sequence<Int>) -> Bool {
+        counts.allSatisfy(validCounter)
     }
 
     mutating func trim(_ now: Date) {
@@ -108,19 +143,21 @@ struct PondLog: Codable {
         career.weekdays[Calendar.current.component(.weekday, from: now) - 1] += 1
         if shortcut { career.shortcuts += 1 }
         if career.lastDay != date {
-            if let last = career.lastDay, Calendar.current.date(byAdding: .day, value: 1, to: last) == date {
-                career.streak += 1
-            } else {
-                career.streak = 1
+            if career.lastDay.map({ $0 < date }) ?? true {
+                career.activeDays += 1
+                career.lastDay = date
+                career.streak = 0
             }
-            career.bestStreak = max(career.bestStreak, career.streak)
-            career.activeDays += 1
-            career.lastDay = date
         }
         if day.total > career.bestDay {
             career.bestDay = day.total
             career.bestDayDate = date
         }
+        reconcileUnlocks(at: now)
+    }
+
+    /// 升级规则只补发新记录，已有 ID 与解锁时间始终保留。
+    mutating func reconcileUnlocks(at now: Date) {
         for item in Achievement.all where career.achievements[item.id] == nil && item.value(self) >= item.goal {
             career.achievements[item.id] = now
         }
@@ -129,12 +166,16 @@ struct PondLog: Codable {
         }
     }
 
-    func data(for range: Range, now: Date = Date()) -> Day {
+    func data(for range: Range, now: Date = Date(), calendar: Calendar = .current) -> Day {
         switch range {
-        case .today: return days[Calendar.current.startOfDay(for: now)] ?? Day()
+        case .today: return days[calendar.startOfDay(for: now)] ?? Day()
         case .week:
+            let today = calendar.startOfDay(for: now)
             var total = Day()
-            for day in days.values { total.merge(day) }
+            for offset in -6...0 {
+                guard let date = calendar.date(byAdding: .day, value: offset, to: today), let day = days[date] else { continue }
+                total.merge(day)
+            }
             return total
         case .lifetime:
             var total = Day()
@@ -145,12 +186,12 @@ struct PondLog: Codable {
         }
     }
 
-    func habits(for range: Range, now: Date = Date()) -> Habits {
-        Habits(day: data(for: range, now: now), career: range == .lifetime ? career : nil)
+    func habits(for range: Range, now: Date = Date(), calendar: Calendar = .current) -> Habits {
+        Habits(day: data(for: range, now: now, calendar: calendar), career: range == .lifetime ? career : nil)
     }
 
     /// 恢复备份时合并：所有计数只增不减，解锁记录取较早日期，避免换机或重复导入丢数据。
-    func merged(with other: PondLog) -> PondLog {
+    func merged(with other: PondLog, now: Date = Date()) -> PondLog {
         var result = self
         for (date, day) in other.days {
             var current = result.days[date] ?? Day()
@@ -169,12 +210,17 @@ struct PondLog: Codable {
             result.career.bestDay = other.career.bestDay
             result.career.bestDayDate = other.career.bestDayDate
         }
-        result.career.streak = max(career.streak, other.career.streak)
-        result.career.bestStreak = max(career.bestStreak, other.career.bestStreak)
+        if let lastDay = result.career.lastDay {
+            let currentStreak = career.lastDay == lastDay ? career.streak : 0
+            let importedStreak = other.career.lastDay == lastDay ? other.career.streak : 0
+            result.career.streak = max(currentStreak, importedStreak)
+        }
+        result.career.bestStreak = max(career.bestStreak, other.career.bestStreak, career.streak, other.career.streak)
         result.career.shortcuts = max(career.shortcuts, other.career.shortcuts)
         result.career.achievements = career.achievements.merging(other.career.achievements) { min($0, $1) }
         result.career.species = career.species.merging(other.career.species) { min($0, $1) }
-        result.trim(Date())
+        result.trim(now)
+        result.reconcileUnlocks(at: now)
         return result
     }
 
@@ -194,9 +240,30 @@ struct PondLog: Codable {
         }
         return sample
     }
+
+    /// 工作台示例有缺档、左右修饰键和布局外键位。只生成到给定时刻，不写入真实存档。
+    static func workspaceSample(now: Date = Date()) -> PondLog {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: now)
+        var example = PondLog()
+        let palette = [49, 0, 55, 54, 49, 36, 0, 49, 1, 5, 18, 51, 124, 125, 126, 82, 35, 13]
+        for (offset, weight) in [(-6, 85), (-4, 62), (-3, 118), (-1, 95), (0, 108)] {
+            guard let day = calendar.date(byAdding: .day, value: offset, to: today) else { continue }
+            for hour in 0..<24 {
+                guard let time = calendar.date(byAdding: .hour, value: hour, to: day), time <= now,
+                      calendar.isDate(time, inSameDayAs: day) else { continue }
+                let quantity = hour < 5 ? weight / 5 : weight + hour * 11 % 90
+                for index in 0..<quantity {
+                    let code = palette[(index + hour) % palette.count]
+                    example.add(code, at: time, shortcut: index.isMultiple(of: 9))
+                }
+            }
+        }
+        return example
+    }
 }
 
-/// 把键位次数翻译成可读的键盘习惯：类别、左右手、行排、作息与风格。
+/// 只描述已记录的键区、类别和时段，不从键位反推用户实际用哪只手。
 struct Habits {
     var total = 0
     var groups: [String: Int] = [:]
@@ -209,7 +276,6 @@ struct Habits {
     var hours = Array(repeating: 0, count: 24)
     var peakHour: Int?
     var activeDays = 0
-    var streak = 0
     var bestDay = 0
 
     init(day: PondLog.Day, career: PondLog.Career?) {
@@ -219,24 +285,23 @@ struct Habits {
         if let peak = hours.max(), peak > 0 { peakHour = hours.firstIndex(of: peak) }
         if let career {
             activeDays = career.activeDays
-            streak = career.streak
             bestDay = career.bestDay
         }
-        for (code, count) in day.counts {
-            groups[Pond.group(code), default: 0] += count
+        for (code, count) in day.counts where count > 0 {
+            groups[Pond.keyCategory(code), default: 0] += count
             if let row = Pond.row(code) { rows[row, default: 0] += count }
-            switch Pond.hand(code) {
+            switch Pond.keyZone(code) {
             case .left: left += count
             case .right: right += count
             case .both: break
             }
             if code == 56 || code == 60 { shift += count }
         }
-        distinct = day.counts.count
+        distinct = day.counts.filter { $0.value > 0 && Pond.names[$0.key] != nil }.count
     }
 
     func percent(_ value: Int) -> Double { total == 0 ? 0 : Double(value) / Double(total) * 100 }
-    var correction: Double { percent(groups["删除"] ?? 0) }
+    var deleteRate: Double { percent(groups["删除"] ?? 0) }
     var shortcutRate: Double { percent(shortcuts) }
     var shiftRate: Double { percent(shift) }
     var coverage: Double { Double(distinct) / Double(Pond.names.count) }
@@ -246,16 +311,17 @@ struct Habits {
     var evening: Int { hours[18...23].reduce(0, +) }
 
     var chronotype: String {
-        guard total > 0 else { return "作息待观察" }
-        let parts = [("晨型", morning), ("午后型", afternoon), ("夜型", evening), ("深夜型", night)]
-        return parts.max { $0.1 < $1.1 }!.0
+        let parts = [("上午记录最多", morning), ("午后记录最多", afternoon), ("晚间记录最多", evening), ("凌晨记录最多", night)]
+        guard let peak = parts.map(\.1).max(), peak > 0 else { return "没有时段记录" }
+        let leaders = parts.filter { $0.1 == peak }
+        return leaders.count == 1 ? leaders[0].0 : "多个时段并列"
     }
 
     var hand: String {
         let both = left + right
-        guard both >= 20 else { return "双手待观察" }
+        guard both >= 20 else { return "键区待观察" }
         let ratio = Double(left) / Double(both)
-        return ratio < 0.42 ? "左手偏重" : ratio > 0.58 ? "右手偏重" : "双手均衡"
+        return ratio < 0.42 ? "右区较多" : ratio > 0.58 ? "左区较多" : "两侧接近"
     }
 
     var row: String {
@@ -265,18 +331,18 @@ struct Habits {
     }
 
     var style: (title: String, detail: String) {
-        guard total >= 50 else { return ("习惯画像酝酿中", "累计 50 次敲击后生成你的键盘风格") }
+        guard total >= 50 else { return ("习惯画像酝酿中", "本范围记录满 50 次后显示键位构成特点。") }
         let text = Double((groups["字母"] ?? 0) + (groups["空格"] ?? 0) + (groups["回车"] ?? 0)) / Double(total)
         let shortcut = Double(shortcuts) / Double(total)
         let delete = Double(groups["删除"] ?? 0) / Double(total)
         let navigation = Double((groups["方向键"] ?? 0) + (groups["翻页键"] ?? 0)) / Double(total)
         let digit = Double(groups["数字"] ?? 0) / Double(total)
-        if shortcut >= 0.15 { return ("快捷键达人", String(format: "%.0f%% 的敲击带着 ⌘⌥⌃，很少离开键盘去碰鼠标", shortcut * 100)) }
-        if delete >= 0.14 { return ("精雕细琢型", String(format: "每 100 次敲击修改 %.0f 次，喜欢反复打磨", delete * 100)) }
-        if navigation >= 0.18 { return ("导航探索者", String(format: "方向与翻页键占 %.0f%%，在页面和代码之间穿梭", navigation * 100)) }
-        if digit >= 0.3 { return ("数字猎手", String(format: "%.0f%% 是数字键，与表格和数据为伴", digit * 100)) }
-        if text >= 0.6 { return ("文字创作者", String(format: "%.0f%% 是字母、空格和回车，以书写为主", text * 100)) }
-        return ("均衡全能型", "输入、快捷键和导航分布均匀，样样都来一点")
+        if shortcut >= 0.15 { return ("组合键较多", String(format: "%.0f%% 的记录是带 ⌘、⌥ 或 ⌃ 的按键。", shortcut * 100)) }
+        if delete >= 0.14 { return ("删除键较多", String(format: "删除键占 %.0f%%，不代表输入错误率。", delete * 100)) }
+        if navigation >= 0.18 { return ("导航键较多", String(format: "方向和翻页键占 %.0f%%。", navigation * 100)) }
+        if digit >= 0.3 { return ("数字键较多", String(format: "数字行的数字键占 %.0f%%。", digit * 100)) }
+        if text >= 0.6 { return ("文字区较多", String(format: "字母、空格和回车合计占 %.0f%%。", text * 100)) }
+        return ("键位构成", "查看下方各类按键的记录次数和份额。")
     }
 
     struct Part: Identifiable {
@@ -300,6 +366,7 @@ struct Habits {
             part("导航", (groups["方向键"] ?? 0) + (groups["翻页键"] ?? 0), 0xFFBF8E, 0xED905E),
             part("删除", groups["删除"] ?? 0, 0xF0A0A0, 0xC9605F),
             part("功能键", (groups["功能键"] ?? 0) + (groups["数字键盘"] ?? 0), 0xB1BDDC, 0x536887),
+            part("其他", groups["其他"] ?? 0, 0xB1BDDC, 0x536887),
         ]
     }
 }
@@ -330,16 +397,15 @@ extension PondLog {
     var enters: Int { (career.keys[36] ?? 0) + (career.keys[76] ?? 0) }
     var deletes: Int { (career.keys[51] ?? 0) + (career.keys[117] ?? 0) }
     var arrows: Int { [123, 124, 125, 126].reduce(0) { $0 + (career.keys[$1] ?? 0) } }
-    var digits: Int { (18...29).reduce(0) { $0 + (career.keys[$1] ?? 0) } }
+    var digits: Int { [18, 19, 20, 21, 22, 23, 25, 26, 28, 29].reduce(0) { $0 + (career.keys[$1] ?? 0) } }
     var symbols: Int {
-        career.keys.reduce(0) { $0 + (Pond.group($1.key) == "符号" ? $1.value : 0) }
+        career.keys.reduce(0) { $0 + (Pond.keyCategory($1.key) == "符号" ? $1.value : 0) }
     }
     var functions: Int { career.keys.reduce(0) { $0 + (Pond.group($1.key) == "功能键" ? $1.value : 0) } }
     var leftCount: Int { career.keys.reduce(0) { $0 + (Pond.hand($1.key) == .left ? $1.value : 0) } }
     var rightCount: Int { career.keys.reduce(0) { $0 + (Pond.hand($1.key) == .right ? $1.value : 0) } }
-    var nightCount: Int { career.hours[0...4].reduce(0, +) }
-    var morningCount: Int { career.hours[5...11].reduce(0, +) }
-    var weekdayCoverage: Int { career.weekdays.filter { $0 > 0 }.count }
+    var letters: Int { career.keys.reduce(0) { $0 + (Pond.keyCategory($1.key) == "字母" ? $1.value : 0) } }
+    var distinctKeys: Int { career.keys.values.filter { $0 > 0 }.count }
 }
 
 extension Achievement {
@@ -348,43 +414,47 @@ extension Achievement {
         Achievement(id: "hundred", title: "百发百中", detail: "累计敲击 100 次", icon: "sparkles", goal: 100) { $0.lifetime },
         Achievement(id: "thousand", title: "千锤百炼", detail: "累计敲击 1,000 次", icon: "flame.fill", goal: 1000) { $0.lifetime },
         Achievement(id: "tenk", title: "万次敲击", detail: "累计敲击 10,000 次", icon: "star.fill", goal: 10000) { $0.lifetime },
-        Achievement(id: "hundredk", title: "十万次远航", detail: "累计敲击 100,000 次", icon: "flag.checkered", goal: 100000) { $0.lifetime },
-        Achievement(id: "million", title: "百万次进化", detail: "累计敲击 1,000,000 次", icon: "crown.fill", goal: 1000000) { $0.lifetime },
-        Achievement(id: "shortcuts", title: "快捷键大师", detail: "⌘⌥⌃ 组合键累计 500 次", icon: "bolt.fill", goal: 500) { $0.career.shortcuts },
-        Achievement(id: "night", title: "深夜码农", detail: "0–5 点累计敲击 1,000 次", icon: "moon.stars.fill", goal: 1000) { $0.nightCount },
-        Achievement(id: "lark", title: "早起的鱼", detail: "5–11 点累计敲击 1,000 次", icon: "sunrise.fill", goal: 1000) { $0.morningCount },
-        Achievement(id: "enter", title: "回车不回头", detail: "回车累计 2,000 次", icon: "arrow.turn.down.right", goal: 2000) { $0.enters },
-        Achievement(id: "erase", title: "橡皮鱼", detail: "删除键累计 2,000 次", icon: "eraser.fill", goal: 2000) { $0.deletes },
-        Achievement(id: "arrows", title: "方向感", detail: "方向键累计 2,000 次", icon: "location.north.line", goal: 2000) { $0.arrows },
-        Achievement(id: "allkey", title: "全键盘", detail: "用过 80 个不同键位", icon: "keyboard", goal: 80) { $0.career.keys.count },
-        Achievement(id: "streak", title: "七日连击", detail: "连续 7 天有敲击", icon: "calendar.badge.checkmark", goal: 7) { $0.career.bestStreak },
-        Achievement(id: "bothhands", title: "左右开弓", detail: "左右手各累计 1,000 次", icon: "hands.sparkles", goal: 1000) { min($0.leftCount, $0.rightCount) },
-        Achievement(id: "bestday", title: "单日千击", detail: "单日敲击 1,000 次", icon: "bolt.horizontal.fill", goal: 1000) { $0.career.bestDay },
-        Achievement(id: "week", title: "全周无休", detail: "七个星期几都敲过", icon: "calendar", goal: 7) { $0.weekdayCoverage },
+        Achievement(id: "hundredk", title: "潮汐来信", detail: "累计敲击 25,000 次", icon: "envelope.badge", goal: 25000) { $0.lifetime },
+        Achievement(id: "million", title: "星海漫游", detail: "累计敲击 50,000 次", icon: "crown.fill", goal: 50000) { $0.lifetime },
+        Achievement(id: "shortcuts", title: "顺手的捷径", detail: "⌘⌥⌃ 组合键累计 100 次", icon: "bolt.fill", goal: 100) { $0.career.shortcuts },
+        Achievement(id: "letters", title: "字母漂流瓶", detail: "字母键累计 500 次", icon: "textformat.abc", goal: 500) { $0.letters },
+        Achievement(id: "digits", title: "数字贝壳", detail: "数字键累计 50 次", icon: "number", goal: 50) { $0.digits },
+        Achievement(id: "enter", title: "换一行海风", detail: "回车累计 100 次", icon: "arrow.turn.down.right", goal: 100) { $0.enters },
+        Achievement(id: "erase", title: "轻轻修整", detail: "删除键累计 100 次", icon: "eraser.fill", goal: 100) { $0.deletes },
+        Achievement(id: "arrows", title: "顺流而游", detail: "方向键累计 100 次", icon: "location.north.line", goal: 100) { $0.arrows },
+        Achievement(id: "allkey", title: "键盘小地图", detail: "累计用过 30 个不同键位", icon: "keyboard", goal: 30) { $0.distinctKeys },
+        Achievement(id: "lagoon", title: "一片新海域", detail: "累计敲击 3,000 次", icon: "water.waves", goal: 3000) { $0.lifetime },
+        Achievement(id: "zones", title: "双侧潮汐", detail: "左、右键区各累计 100 次", icon: "arrow.left.and.right", goal: 100) {
+            min($0.career.keys.reduce(0) { $0 + (Pond.keyZone($1.key) == .left ? $1.value : 0) },
+                $0.career.keys.reduce(0) { $0 + (Pond.keyZone($1.key) == .right ? $1.value : 0) })
+        },
+        Achievement(id: "voyage", title: "小小航程", detail: "累计敲击 500 次", icon: "sailboat.fill", goal: 500) { $0.lifetime },
+        Achievement(id: "symbols", title: "符号珊瑚", detail: "符号键累计 50 次", icon: "curlybraces", goal: 50) { $0.symbols },
     ]
 }
 
 extension Species {
     static let all: [Species] = [
-        Species(id: "fry", name: "泡泡鱼苗", hint: "开启统计即解锁", kind: .fish, dark: 0x9EF6D7, light: 0x4BD2B8, fin: 0x62BDD9, goal: 1) { $0.lifetime },
-        Species(id: "space", name: "空格鳐", hint: "空格累计 5,000 次", kind: .ray, dark: 0x9EF6D7, light: 0x3FC4B0, fin: 0x62BDD9, goal: 5000) { $0.career.keys[49] ?? 0 },
-        Species(id: "enter", name: "回车旗鱼", hint: "回车累计 3,000 次", kind: .fish, dark: 0x91B6FF, light: 0x4164AD, fin: 0x62BDD9, goal: 3000) { $0.enters },
-        Species(id: "erase", name: "退格龟", hint: "删除累计 3,000 次", kind: .whale, dark: 0x8FE3A3, light: 0x3FA98F, fin: 0x62BDD9, goal: 3000) { $0.deletes },
-        Species(id: "shortcut", name: "快捷飞鱼", hint: "组合键累计 1,000 次", kind: .fish, dark: 0xFFBF8E, light: 0xED905E, fin: 0xF08A5B, spots: true, goal: 1000) { $0.career.shortcuts },
-        Species(id: "night", name: "夜光水母", hint: "0–5 点累计 500 次", kind: .jelly, dark: 0xC9B6FF, light: 0x8E7BD6, fin: 0x9EF6D7, goal: 500) { $0.nightCount },
-        Species(id: "lark", name: "晨曦小丑鱼", hint: "5–11 点累计 1,000 次", kind: .fish, dark: 0xFFB199, light: 0xE8785B, fin: 0xFFBF8E, spots: true, goal: 1000) { $0.morningCount },
-        Species(id: "arrow", name: "方向箭鱼", hint: "方向键累计 2,000 次", kind: .fish, dark: 0xBDEBFF, light: 0x318AB4, fin: 0x62BDD9, goal: 2000) { $0.arrows },
-        Species(id: "digit", name: "数字海马", hint: "数字键累计 5,000 次", kind: .fish, dark: 0xF7D77A, light: 0xC99A2E, fin: 0xE0B85A, spots: true, goal: 5000) { $0.digits },
-        Species(id: "symbol", name: "符号刺豚", hint: "符号键累计 3,000 次", kind: .fish, dark: 0xF4B6C8, light: 0xC96A8A, fin: 0xFF9FB8, spots: true, goal: 3000) { $0.symbols },
-        Species(id: "function", name: "灯笼鱼", hint: "F1–F12 与 Esc 累计 1,000 次", kind: .fish, dark: 0xA6F0C8, light: 0x2E9C86, fin: 0x4BD2B8, goal: 1000) { $0.functions },
-        Species(id: "allkey", name: "键盘章鱼", hint: "用过 90 个不同键位", kind: .jelly, dark: 0xF4B6C8, light: 0xC96A8A, fin: 0xFF9FB8, goal: 90) { $0.career.keys.count },
-        Species(id: "streak", name: "连击海豚", hint: "连续 7 天有敲击", kind: .fish, dark: 0x9CD3FF, light: 0x5FA8E8, fin: 0x62BDD9, goal: 7) { $0.career.bestStreak },
-        Species(id: "million", name: "百万星海鲸", hint: "累计 1,000,000 次", kind: .whale, dark: 0xDCE2F7, light: 0x9EF6D7, fin: 0x9EF6D7, goal: 1000000) { $0.lifetime },
+        Species(id: "fry", name: "泡泡鱼苗", hint: "记录到第一次有效敲击", kind: .fish, dark: 0x9EF6D7, light: 0x4BD2B8, fin: 0x62BDD9, goal: 1) { $0.lifetime },
+        Species(id: "space", name: "空格鳐", hint: "空格累计 200 次", kind: .ray, dark: 0x9EF6D7, light: 0x3FC4B0, fin: 0x62BDD9, goal: 200) { $0.career.keys[49] ?? 0 },
+        Species(id: "enter", name: "回车旗鱼", hint: "回车累计 150 次", kind: .swordfish, dark: 0x91B6FF, light: 0x4164AD, fin: 0x62BDD9, goal: 150) { $0.enters },
+        Species(id: "erase", name: "退格龟", hint: "删除累计 150 次", kind: .turtle, dark: 0x8FE3A3, light: 0x3FA98F, fin: 0x62BDD9, goal: 150) { $0.deletes },
+        Species(id: "shortcut", name: "快捷飞鱼", hint: "组合键累计 150 次", kind: .fish, dark: 0xFFBF8E, light: 0xED905E, fin: 0xF08A5B, spots: true, goal: 150) { $0.career.shortcuts },
+        Species(id: "jelly", name: "星灯水母", hint: "累计敲击 2,000 次", kind: .jelly, dark: 0xC9B6FF, light: 0x8E7BD6, fin: 0x9EF6D7, goal: 2000) { $0.lifetime },
+        Species(id: "clown", name: "杏桃小丑鱼", hint: "字母键累计 800 次", kind: .fish, dark: 0xFFB199, light: 0xE8785B, fin: 0xFFBF8E, spots: true, goal: 800) { $0.letters },
+        Species(id: "arrow", name: "方向箭鱼", hint: "方向键累计 150 次", kind: .swordfish, dark: 0xBDEBFF, light: 0x318AB4, fin: 0x62BDD9, goal: 150) { $0.arrows },
+        Species(id: "digit", name: "数字海马", hint: "数字键累计 100 次", kind: .seahorse, dark: 0xF7D77A, light: 0xC99A2E, fin: 0xE0B85A, spots: true, goal: 100) { $0.digits },
+        Species(id: "symbol", name: "符号刺豚", hint: "符号键累计 100 次", kind: .puffer, dark: 0xF4B6C8, light: 0xC96A8A, fin: 0xFF9FB8, spots: true, goal: 100) { $0.symbols },
+        Species(id: "lantern", name: "灯笼鱼", hint: "累计敲击 5,000 次", kind: .angler, dark: 0xA6F0C8, light: 0x2E9C86, fin: 0x4BD2B8, goal: 5000) { $0.lifetime },
+        Species(id: "allkey", name: "键盘章鱼", hint: "累计用过 35 个不同键位", kind: .octopus, dark: 0xF4B6C8, light: 0xC96A8A, fin: 0xFF9FB8, goal: 35) { $0.distinctKeys },
+        Species(id: "dolphin", name: "逐浪海豚", hint: "累计敲击 8,000 次", kind: .dolphin, dark: 0x9CD3FF, light: 0x5FA8E8, fin: 0x62BDD9, goal: 8000) { $0.lifetime },
+        Species(id: "million", name: "星海漫游鲸", hint: "累计 50,000 次", kind: .whale, dark: 0xDCE2F7, light: 0x9EF6D7, fin: 0x9EF6D7, goal: 50000) { $0.lifetime },
     ]
 }
 
 final class Pond: ObservableObject {
-    private static let storage = "caiyu.pond.v1"
+    static let storage = "caiyu.pond.v1"
+    private static let recovery = "caiyu.pond.v1.unreadable"
     private static let autoKey = "caiyu.pond.auto"
     private let defaults: UserDefaults?
     private var global: Any?
@@ -395,15 +465,58 @@ final class Pond: ObservableObject {
     @Published private(set) var enabled = false
     @Published var needsPermission = false
     @Published private(set) var news: [String] = []
+    @Published private(set) var wasPaused = false
+    @Published private(set) var storageIssue: String?
+    private var protectedArchive: Data?
 
-    init(preview: Bool = ["--check", "--demo"].contains(where: CommandLine.arguments.contains)) {
-        defaults = preview ? nil : .standard
-        if let data = defaults?.data(forKey: Self.storage), let saved = try? JSONDecoder().decode(PondLog.self, from: data) {
-            log = saved
-            log.trim(Date())
-            dirty = true
+    var isPreview: Bool { defaults == nil }
+
+    enum RecordingStatus {
+        case idle, active, paused, needsPermission, preview
+        case protected
+
+        var title: String {
+            switch self {
+            case .idle: return "未开启"
+            case .active: return "记录中"
+            case .paused: return "已暂停"
+            case .needsPermission: return "需输入监控权限"
+            case .preview: return "示例 · 不记录"
+            case .protected: return "原存档已保护"
+            }
         }
-        guard !preview else { return }
+    }
+
+    var recordingStatus: RecordingStatus {
+        if isPreview { return .preview }
+        if storageIssue != nil { return .protected }
+        if needsPermission { return .needsPermission }
+        if enabled { return .active }
+        if wasPaused || log.lifetime > 0 { return .paused }
+        return .idle
+    }
+
+    static var launchesWithoutData: Bool {
+        ["--check", "--demo", "--pond-preview", "--pond-check", "--pond-ui-check", "--pond-desktop-check", "--pond-snapshots"]
+            .contains(where: CommandLine.arguments.contains)
+            || Bundle.main.bundleIdentifier == "io.github.cykx-ok.caiyu-mac.pond-preview"
+    }
+
+    init(preview: Bool = Pond.launchesWithoutData, storageDefaults: UserDefaults? = nil, schedulesSaves: Bool = true) {
+        defaults = preview ? nil : storageDefaults ?? .standard
+        if let stored = defaults?.object(forKey: Self.storage) {
+            do {
+                guard let data = stored as? Data else { throw CocoaError(.fileReadCorruptFile) }
+                log = try JSONDecoder().decode(PondLog.self, from: data)
+                log.trim(Date())
+                log.reconcileUnlocks(at: Date())
+                dirty = true
+            } catch {
+                protectedArchive = stored as? Data ?? (try? PropertyListSerialization.data(fromPropertyList: [stored], format: .binary, options: 0))
+                storageIssue = "原存档暂时无法读取，记录已停止。可在设置导出原档或恢复有效备份。"
+            }
+        }
+        guard !preview, schedulesSaves else { return }
         Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in self?.save() }
     }
 
@@ -414,7 +527,7 @@ final class Pond: ObservableObject {
             log.trim(date)
             dirty = true
         }
-        guard dirty, let defaults, let data = try? JSONEncoder().encode(log) else { return }
+        guard storageIssue == nil, dirty, let defaults, let data = try? JSONEncoder().encode(log) else { return }
         defaults.set(data, forKey: Self.storage)
         dirty = false
     }
@@ -423,7 +536,11 @@ final class Pond: ObservableObject {
         pause()
         log = PondLog()
         news = []
+        wasPaused = false
+        protectedArchive = nil
+        storageIssue = nil
         defaults?.removeObject(forKey: Self.storage)
+        defaults?.removeObject(forKey: Self.recovery)
         dirty = false
     }
 
@@ -432,19 +549,37 @@ final class Pond: ObservableObject {
         log = sample
     }
 
-    /// 导出一份不含输入内容的统计备份，默认放桌面。
-    func exportBackup() throws -> URL {
-        let data = try JSONEncoder().encode(log)
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop/菜鱼鱼塘备份-\(formatter.string(from: Date())).json")
-        try data.write(to: url, options: .atomic)
-        return url
+    var recoveryArchive: Data? {
+        protectedArchive ?? defaults?.data(forKey: Self.recovery)
+    }
+
+    var backupData: Data? {
+        guard storageIssue == nil else { return nil }
+        return try? JSONEncoder().encode(log)
+    }
+
+    func exportBackup(to url: URL, original: Bool = false) throws {
+        if original {
+            guard let recoveryArchive else { throw CocoaError(.fileNoSuchFile) }
+            try recoveryArchive.write(to: url, options: .atomic)
+        } else {
+            guard storageIssue == nil else { throw CocoaError(.fileReadCorruptFile) }
+            try JSONEncoder().encode(log).write(to: url, options: .atomic)
+        }
     }
 
     /// 导入备份并与现有记录合并，只增不减。
     func restoreBackup(from url: URL) throws {
-        let saved = try JSONDecoder().decode(PondLog.self, from: try Data(contentsOf: url))
+        let maxBytes = 16 * 1024 * 1024
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let archive = try handle.read(upToCount: maxBytes + 1) ?? Data()
+        guard archive.count <= maxBytes else { throw CocoaError(.fileReadTooLarge) }
+        let saved = try JSONDecoder().decode(PondLog.self, from: archive)
+        // 损坏的原字节留在独立键中，恢复有效备份后仍可找回。
+        if let protectedArchive { defaults?.set(protectedArchive, forKey: Self.recovery) }
+        protectedArchive = nil
+        storageIssue = nil
         log = log.merged(with: saved)
         dirty = true
         save()
@@ -452,13 +587,13 @@ final class Pond: ObservableObject {
 
     /// 上次是用户自己开启的统计，且系统已授权，启动时直接续上；不主动弹系统授权。
     func resume() {
-        guard defaults?.bool(forKey: Self.autoKey) == true, !enabled else { return }
+        guard storageIssue == nil, defaults?.bool(forKey: Self.autoKey) == true, !enabled else { return }
         guard CGPreflightListenEventAccess() else { needsPermission = true; return }
         start()
     }
 
     func start() {
-        guard !enabled, defaults != nil else { return }
+        guard !enabled, defaults != nil, storageIssue == nil else { return }
         guard CGPreflightListenEventAccess() || CGRequestListenEventAccess() else { needsPermission = true; return }
         let mask: NSEvent.EventTypeMask = [.keyDown, .flagsChanged]
         global = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in self?.count(event) }
@@ -470,7 +605,9 @@ final class Pond: ObservableObject {
     }
 
     func pause() {
+        if enabled { wasPaused = true }
         enabled = false
+        needsPermission = false
         defaults?.set(false, forKey: Self.autoKey)
         if let global { NSEvent.removeMonitor(global) }
         if let local { NSEvent.removeMonitor(local) }
@@ -492,11 +629,15 @@ final class Pond: ObservableObject {
         let species = log.career.species.keys
         log.add(code, at: Date(), shortcut: shortcut && event.type == .keyDown)
         dirty = true
-        let freshAchievement = Achievement.all.first { log.career.achievements[$0.id] != nil && !achievements.contains($0.id) }?.title
-        let freshSpecies = Species.all.first { log.career.species[$0.id] != nil && !species.contains($0.id) }?.name
-        guard let title = freshAchievement ?? freshSpecies else { return }
-        news.append("解锁 · \(title)")
-        if news.count > 2 { news.removeFirst(news.count - 2) }
+        guard log.career.achievements.count != achievements.count || log.career.species.count != species.count else { return }
+        let unlocked = Self.unlockFeedback(log, excludingAchievements: Set(achievements), excludingSpecies: Set(species))
+        if !unlocked.isEmpty { news = unlocked }
+    }
+
+    static func unlockFeedback(_ log: PondLog, excludingAchievements achievements: Set<String>, excludingSpecies species: Set<String>) -> [String] {
+        let badges = Achievement.all.filter { log.career.achievements[$0.id] != nil && !achievements.contains($0.id) }
+        let fish = Species.all.filter { log.career.species[$0.id] != nil && !species.contains($0.id) }
+        return badges.map { "成就 · \($0.title)" } + fish.map { "收藏 · \($0.name)" }
     }
 
     private static let modifiers: [Int: UInt] = [54:16, 55:8, 56:2, 58:32, 59:1, 60:4, 61:64, 62:8192, 63:NSEvent.ModifierFlags.function.rawValue]
@@ -510,13 +651,19 @@ final class Pond: ObservableObject {
     }()
 
     /// 外接 Windows 键盘时，同一组键位码按 Win / Alt / Ctrl / Shift 叫。
-    static var windowsKeyboard: Bool = UserDefaults.standard.string(forKey: "caiyu.keyboard") == "win" {
-        didSet { UserDefaults.standard.set(windowsKeyboard ? "win" : "mac", forKey: "caiyu.keyboard") }
+    static var windowsKeyboard: Bool = !launchesWithoutData && UserDefaults.standard.string(forKey: "caiyu.keyboard") == "win" {
+        didSet {
+            if !launchesWithoutData { UserDefaults.standard.set(windowsKeyboard ? "win" : "mac", forKey: "caiyu.keyboard") }
+        }
     }
     private static let windowsNames: [Int: String] = [54: "右 Win", 55: "左 Win", 56: "左 Shift", 60: "右 Shift", 58: "左 Alt", 61: "右 Alt", 59: "左 Ctrl", 62: "右 Ctrl", 63: "Fn", 57: "Caps", 51: "退格", 117: "Del"]
 
     static func name(_ code: Int) -> String {
-        if windowsKeyboard, let label = windowsNames[code] { return label }
+        name(code, windows: windowsKeyboard)
+    }
+
+    static func name(_ code: Int, windows: Bool) -> String {
+        if windows, let label = windowsNames[code] { return label }
         return names[code] ?? "键位 \(code)"
     }
 
@@ -541,6 +688,12 @@ final class Pond: ObservableObject {
         }
     }
 
+    static func keyCategory(_ code: Int) -> String {
+        if code == 24 || code == 27 { return "符号" }
+        if (105...107).contains(code) || [64, 79, 80, 90, 113].contains(code) { return "功能键" }
+        return names[code] == nil && !keypadCodes.contains(code) ? "其他" : group(code)
+    }
+
     static func row(_ code: Int) -> String? {
         switch code {
         case 18...29, 50: return "数字行"
@@ -554,5 +707,17 @@ final class Pond: ObservableObject {
     static func hand(_ code: Int) -> Hand {
         if code == 49 || code == 55 || code == 36 { return .both }
         return leftCodes.contains(code) ? .left : .right
+    }
+
+    /// 仅用于新统计视图；旧成就的累计门槛仍沿用 hand 的历史口径。
+    static func keyZone(_ code: Int) -> Hand {
+        switch code {
+        case 6...9, 11...17, 0...3, 5, 18...23, 48, 50, 53, 55...59, 63, 99, 118, 120, 122: return .left
+        case 36, 49: return .both
+        case 4, 24...35, 37...47, 51, 54, 60...62, 64, 65, 67, 69, 71, 75, 76, 78...92, 96...98, 100, 101, 103, 105...107,
+             109, 111, 113, 115...117, 119, 121, 123...126:
+            return names[code] != nil || keypadCodes.contains(code) ? .right : .both
+        default: return .both
+        }
     }
 }

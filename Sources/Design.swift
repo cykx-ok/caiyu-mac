@@ -1,5 +1,15 @@
 import SwiftUI
 
+private struct PondStaticPreviewKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    /// 仅让隔离预览模拟减少动态，不修改系统设置，也不能覆盖系统的开启状态。
+    var pondStaticPreview: Bool {
+        get { self[PondStaticPreviewKey.self] }
+        set { self[PondStaticPreviewKey.self] = newValue }
+    }
+}
+
 extension Monitor {
     var background: Color { Color(hex: light ? 0xF7F9FC : 0x121A32) }
     var surface: Color { Color(hex: light ? 0xFFFEFA : 0x1A2340) }
@@ -10,6 +20,8 @@ extension Monitor {
     var sky: Color { Color(hex: light ? 0x4164AD : 0x91B6FF) }
     var coral: Color { Color(hex: light ? 0xC9605F : 0xF0A0A0) }
     var hairline: Color { muted.opacity(light ? 0.14 : 0.18) }
+    /// 杏色还是装饰色；正文使用更深的同色系颜色，以保证浅色背景上的对比度。
+    var pondWarmInk: Color { Color(hex: light ? 0x804323 : 0xFFBF8E) }
 
     var canvas: LinearGradient {
         LinearGradient(
@@ -79,11 +91,15 @@ struct CaiyuSwitch: View {
     let label: String
     @Binding var isOn: Bool
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.pondStaticPreview) private var staticPreview
+    @FocusState private var focused: Bool
 
     var body: some View {
         Button {
-            withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) { isOn.toggle() }
-        } label: {            ZStack {
+            withAnimation(reduced || staticPreview ? nil : .spring(response: 0.26, dampingFraction: 0.82)) { isOn.toggle() }
+        } label: {
+            ZStack {
                 Capsule()
                     .fill(isOn ? AnyShapeStyle(model.accent) : AnyShapeStyle(model.muted.opacity(0.22)))
                     .overlay(Capsule().stroke(isOn ? model.mint.opacity(0.25) : model.hairline, lineWidth: 1))
@@ -97,6 +113,8 @@ struct CaiyuSwitch: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .focused($focused)
+        .overlay(Capsule().stroke(focused ? model.ink : .clear, lineWidth: 1.5))
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.45)
         .accessibilityLabel(label)
@@ -148,12 +166,15 @@ struct HeaderIconButton: View {
 /// 轻量按压反馈：缩放 + 降低一点透明度。
 struct CaiyuPressStyle: ButtonStyle {
     var scale: CGFloat = 0.96
+    @Environment(\.accessibilityReduceMotion) private var systemReduced
+    @Environment(\.pondStaticPreview) private var staticPreview
+    private var reduced: Bool { systemReduced || staticPreview }
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? scale : 1)
+            .scaleEffect(configuration.isPressed && !reduced ? scale : 1)
             .opacity(configuration.isPressed ? 0.86 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .animation(reduced ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 
@@ -172,19 +193,21 @@ struct AppTabBar: View {
         Tab(id: 3, title: "风扇", icon: "fanblades"),
         Tab(id: 4, title: "温度", icon: "thermometer.medium"),
         Tab(id: 5, title: "鱼塘", icon: "fish"),
+        Tab(id: 6, title: "状态", icon: "waveform.path.ecg"),
     ]
 
     @ObservedObject var model: Monitor
     @Binding var page: Int
     @Namespace private var namespace
     @State private var hovered: Int?
+    @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
         HStack(spacing: 2) {
             ForEach(Self.tabs) { tab in
                 let selected = page == tab.id
                 Button {
-                    withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) { page = tab.id }
+                    withAnimation(reduced ? nil : .spring(response: 0.32, dampingFraction: 0.82)) { page = tab.id }
                 } label: {
                     VStack(spacing: 3) {
                         Image(systemName: tab.icon).font(.system(size: 12, weight: .semibold))
@@ -243,18 +266,22 @@ struct CaiyuSegmented<Value: Hashable>: View {
     let options: [(label: String, value: Value)]
     @Binding var selection: Value
     var compact = false
+    var labelSize: CGFloat? = nil
     @Namespace private var namespace
     @State private var hovered: Int?
+    @FocusState private var focus: Int?
+    @Environment(\.accessibilityReduceMotion) private var systemReduced
+    @Environment(\.pondStaticPreview) private var staticPreview
 
     var body: some View {
         HStack(spacing: 2) {
             ForEach(Array(options.enumerated()), id: \.offset) { index, option in
                 let selected = selection == option.value
                 Button {
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) { selection = option.value }
+                    withAnimation(systemReduced || staticPreview ? nil : .spring(response: 0.28, dampingFraction: 0.84)) { selection = option.value }
                 } label: {
                     Text(option.label)
-                        .font(.system(size: compact ? 10.5 : 11.5, weight: selected ? .semibold : .medium))
+                        .font(.system(size: labelSize ?? (compact ? 10.5 : 11.5), weight: selected ? .semibold : .medium))
                         .foregroundColor(selected ? model.mint : hovered == index ? model.ink : model.muted)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity)
@@ -270,9 +297,11 @@ struct CaiyuSegmented<Value: Hashable>: View {
                                     .fill(model.mint.opacity(model.light ? 0.06 : 0.08))
                             }
                         }
+                        .overlay(RoundedRectangle(cornerRadius: 7).stroke(focus == index ? model.ink : .clear, lineWidth: 1.6))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(CaiyuPressStyle(scale: 0.98))
+                .focused($focus, equals: index)
                 .onHover { inside in
                     if inside { hovered = index } else if hovered == index { hovered = nil }
                 }

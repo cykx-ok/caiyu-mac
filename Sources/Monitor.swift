@@ -1,7 +1,9 @@
 import AppKit
 import Combine
 import Darwin
+import Network
 import ServiceManagement
+import UserNotifications
 
 struct Power {
     var health = "—"
@@ -35,10 +37,14 @@ struct Usage {
     var cpu: Int?
     var memory: Int?
     var disk: Int?
+    var diskFreeBytes: Int?
+    private(set) var hasRate = false
     var networkDown: Double = 0
     var networkUp: Double = 0
+    private(set) var networkDownBytes: UInt64 = 0
+    private(set) var networkUpBytes: UInt64 = 0
     var previous: (UInt32, UInt32, UInt32, UInt32)?
-    var previousNetwork: (Double, UInt64, UInt64)?
+    private var previousNetwork: (time: TimeInterval, interfaces: InterfaceTraffic.Snapshot)?
 
     static func percent(_ used: Double, _ total: Double) -> Int? {
         guard total > 0 else { return nil }
@@ -52,29 +58,60 @@ struct Usage {
         return String(format: "%.1f MB/s", value / 1048576)
     }
 
-    static func networkBytes() -> (down: UInt64, up: UInt64) {
-        var addresses: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&addresses) == 0, let first = addresses else { return (0, 0) }
-        defer { freeifaddrs(addresses) }
-        var down: UInt64 = 0
-        var up: UInt64 = 0
-        var cursor: UnsafeMutablePointer<ifaddrs>? = first
-        while let interface = cursor {
-            cursor = interface.pointee.ifa_next
-            let flags = Int32(interface.pointee.ifa_flags)
-            guard flags & IFF_UP != 0, flags & IFF_LOOPBACK == 0 else { continue }
-            let name = String(cString: interface.pointee.ifa_name)
-            guard name.hasPrefix("en") || name.hasPrefix("pdp_ip") else { continue }
-            guard let address = interface.pointee.ifa_addr, address.pointee.sa_family == UInt8(AF_LINK),
-                  let data = interface.pointee.ifa_data else { continue }
-            let stats = data.assumingMemoryBound(to: if_data.self).pointee
-            down &+= UInt64(stats.ifi_ibytes)
-            up &+= UInt64(stats.ifi_obytes)
-        }
-        return (down, up)
+    static func compactRate(_ value: Double) -> String {
+        guard value.isFinite, value >= 1 else { return "0B/s" }
+        if value >= 1_048_576 { return String(format: "%.1fM/s", value / 1_048_576) }
+        if value >= 1024 { return String(format: "%.0fK/s", value / 1024) }
+        return "\(Int(value))B/s"
     }
 
-    mutating func sample() {
+    mutating func resetNetwork() {
+        hasRate = false
+        previousNetwork = nil
+        networkDown = 0
+        networkUp = 0
+        networkDownBytes = 0
+        networkUpBytes = 0
+    }
+
+    mutating func takeNetworkDelta() -> (down: UInt64, up: UInt64) {
+        defer { networkDownBytes = 0; networkUpBytes = 0 }
+        return (networkDownBytes, networkUpBytes)
+    }
+
+    mutating func sampleNetwork(_ interfaces: InterfaceTraffic.Snapshot?, at time: TimeInterval) {
+        let last = previousNetwork
+        resetNetwork()
+        guard let interfaces, time.isFinite else { return }
+        previousNetwork = (time, interfaces)
+        guard let last else { return }
+        let elapsed = time - last.time
+        guard elapsed > 0, elapsed <= 10 else { return }
+        for (name, current) in interfaces {
+            guard let old = last.interfaces[name], old.index == current.index,
+                  old.lastChange == current.lastChange else { continue }
+            if current.down >= old.down, current.up >= old.up,
+               current.down - old.down <= UInt64(DailyActivity.byteLimit),
+               current.up - old.up <= UInt64(DailyActivity.byteLimit) { hasRate = true }
+            // Crossing 4 GiB is an ordinary increase. A decrease in a 64-bit
+            // counter cannot be distinguished from a reset: never add 2^N.
+            if current.down >= old.down {
+                let delta = current.down - old.down
+                if delta <= UInt64(DailyActivity.byteLimit) - networkDownBytes { networkDownBytes += delta }
+            }
+            if current.up >= old.up {
+                let delta = current.up - old.up
+                if delta <= UInt64(DailyActivity.byteLimit) - networkUpBytes { networkUpBytes += delta }
+            }
+        }
+        networkDown = Double(networkDownBytes) / elapsed
+        networkUp = Double(networkUpBytes) / elapsed
+    }
+
+    mutating func sampleResources() {
+        cpu = nil
+        memory = nil
+        disk = nil
         let host = mach_host_self()
         defer { mach_port_deallocate(mach_task_self_, host) }
         var load = host_cpu_load_info()
@@ -103,69 +140,201 @@ struct Usage {
             let pages = Double(stats.internal_page_count) - Double(stats.purgeable_count) + Double(stats.wire_count) + Double(stats.compressor_page_count)
             memory = Self.percent(pages * Double(vm_kernel_page_size), Double(ProcessInfo.processInfo.physicalMemory))
         }
+        diskFreeBytes = nil
         if let volume = try? URL(fileURLWithPath: "/System/Volumes/Data").resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityKey]),
            let total = volume.volumeTotalCapacity, let free = volume.volumeAvailableCapacity {
             disk = Self.percent(Double(total - free), Double(total))
+            diskFreeBytes = free
         }
-        let now = Date().timeIntervalSinceReferenceDate
-        let totals = Self.networkBytes()
-        if let previousNetwork {
-            let elapsed = max(0.1, now - previousNetwork.0)
-            networkDown = totals.down >= previousNetwork.1 ? Double(totals.down - previousNetwork.1) / elapsed : 0
-            networkUp = totals.up >= previousNetwork.2 ? Double(totals.up - previousNetwork.2) / elapsed : 0
-        }
-        previousNetwork = (now, totals.down, totals.up)
+    }
+
+    mutating func sample() {
+        sampleResources()
+        sampleNetwork(InterfaceTraffic.snapshot(), at: ProcessInfo.processInfo.systemUptime)
+    }
+}
+
+final class NetworkAlertDelegate: NSObject, UNUserNotificationCenterDelegate {
+    static let prefix = "caiyu.network.offline."
+
+    static func presentation(for identifier: String) -> UNNotificationPresentationOptions {
+        identifier.hasPrefix(prefix) ? [.banner, .list] : []
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler(Self.presentation(for: notification.request.identifier))
     }
 }
 
 final class Monitor: ObservableObject {
-    let pond = Pond()
-    let fan = FanControl()
-    @Published var page = 0
+    let pond: Pond
+    let fan: FanControl
+    private let preferences: UserDefaults?
+    private let activityDefaults: UserDefaults?
+    private var lastActivityData: Data?
+    @Published var page = 0 {
+        didSet { syncNetworkMonitor(); syncUsageTimer() }
+    }
     @Published var power = Power()
     @Published var usage = Usage()
+    @Published var activity = LocalActivityLedger()
+    @Published private(set) var activityStorageIssue: String?
+    private(set) var activityRecoveryArchive: Data?
+    var canClearActivityData: Bool {
+        activityStorageIssue != nil || !activity.days.isEmpty || !networkHistory.isEmpty || !workApps.isEmpty
+    }
+    var recordsActivity: Bool { trackingActivity && activityStorageIssue == nil }
+    var recordsNetwork: Bool { trackingNetwork && activityStorageIssue == nil }
+    @Published var insightTab: InsightTab = .today
+    @Published private(set) var workApps = Set<String>()
+
+    func toggleWorkApp(_ id: String) {
+        guard recordsActivity else { return }
+        if workApps.contains(id) {
+            workApps.remove(id)
+        } else {
+            guard activity.days.values.contains(where: { $0.apps[id] != nil }) else { return }
+            workApps.insert(id)
+        }
+        activityDefaults?.set(workApps.sorted(), forKey: "activityWorkApps")
+    }
+
+    func clearWorkApps() {
+        workApps.removeAll()
+        activityDefaults?.removeObject(forKey: "activityWorkApps")
+    }
+    var pathOffline: Bool { pathSampler.available == false }
+    var rateAvailable: Bool { !pathOffline && usage.hasRate }
+    func speedText(_ value: Double) -> String {
+        if pathOffline { return "未连接" }
+        return rateAvailable ? Usage.rate(value) : "采样中"
+    }
+    var networkMenuTitle: String {
+        if pathOffline { return "未连接" }
+        guard rateAvailable else { return "采样中" }
+        return "↓\(Usage.compactRate(usage.networkDown)) ↑\(Usage.compactRate(usage.networkUp))"
+    }
+    var activityDate: Date { pond.isPreview ? PondWorkstationPreview.referenceDate : Date() }
+    @Published var networkHistory: [NetworkSample] = []
+    @Published var networkConnection = NetworkConnection()
     @Published var history: [String] = []
     @Published var pinned: [String] = []
     @Published var message = ""
     @Published var applying = false
-    @Published var light = UserDefaults.standard.bool(forKey: "day") { didSet { UserDefaults.standard.set(light, forKey: "day") } }
-    @Published var card = UserDefaults.standard.object(forKey: "card") as? Bool ?? true { didSet { UserDefaults.standard.set(card, forKey: "card"); showCard?(); syncUsageTimer() } }
-    @Published var pondWidget = UserDefaults.standard.object(forKey: "pondWidget") as? Bool ?? true { didSet { UserDefaults.standard.set(pondWidget, forKey: "pondWidget"); showPondWidget?() } }
-    @Published var clockWidget = UserDefaults.standard.object(forKey: "clockWidget") as? Bool ?? true { didSet { UserDefaults.standard.set(clockWidget, forKey: "clockWidget"); showClockWidget?() } }
-    @Published var dailyGoal = UserDefaults.standard.object(forKey: "dailyGoal") as? Int ?? 8000 { didSet { UserDefaults.standard.set(dailyGoal, forKey: "dailyGoal") } }
-
-    func dailyProgress(for total: Int) -> Double {
-        min(1, max(0, Double(total) / Double(max(1000, dailyGoal))))
-    }
-    @Published var floating = UserDefaults.standard.bool(forKey: "float") { didSet { UserDefaults.standard.set(floating, forKey: "float"); showCard?(); showAquarium?(); showPondWidget?(); showClockWidget?() } }
-    @Published var aquarium = UserDefaults.standard.object(forKey: "aquarium") as? Bool ?? true { didSet { UserDefaults.standard.set(aquarium, forKey: "aquarium"); showAquarium?() } }
+    @Published var light: Bool { didSet { preferences?.set(light, forKey: "day") } }
+    @Published var card: Bool { didSet { preferences?.set(card, forKey: "card"); showCard?(); syncUsageTimer() } }
+    @Published var pondWidget: Bool { didSet { preferences?.set(pondWidget, forKey: "pondWidget"); showPondWidget?() } }
+    @Published var clockWidget: Bool { didSet { preferences?.set(clockWidget, forKey: "clockWidget"); showClockWidget?() } }
+    @Published var floating: Bool { didSet { preferences?.set(floating, forKey: "float"); showCard?(); showAquarium?(); showPondWidget?(); showClockWidget?() } }
+    @Published var aquarium: Bool { didSet { preferences?.set(aquarium, forKey: "aquarium"); showAquarium?() } }
     /// 0 = Mac 键盘，1 = Windows 键盘；只影响热力图的底行和修饰键名称。
-    @Published var keyboardLayout = Pond.windowsKeyboard ? 1 : 0 { didSet { Pond.windowsKeyboard = keyboardLayout == 1 } }
+    @Published var keyboardLayout: Int { didSet { if preferences != nil { Pond.windowsKeyboard = keyboardLayout == 1 } } }
     @Published var pondTab = 0
+    @Published var pondRange = PondLog.Range.today.rawValue
     /// 弹窗关闭、鱼缸完全被遮住时暂停场景动画，降低后台耗电。
-    @Published var popoverVisible = false { didSet { syncUsageTimer() } }
+    @Published var popoverVisible = false { didSet { syncNetworkMonitor(); syncUsageTimer() } }
     @Published var aquariumOccluded = false
-    @Published var launchAtLogin = SMAppService.mainApp.status == .enabled
+    @Published var launchAtLogin: Bool
     @Published var settingsMessage = ""
     let openPond = PassthroughSubject<Void, Never>()
-    @Published var recording = UserDefaults.standard.object(forKey: "record") as? Bool ?? true {
+    let openInsights = PassthroughSubject<Void, Never>()
+    let openClipboard = PassthroughSubject<Void, Never>()
+    var revealTodayHeatmap: (() -> Void)?
+
+    func navigateToPond(todayHeatmap: Bool) {
+        page = 5
+        if todayHeatmap {
+            pondTab = 1
+            pondRange = PondLog.Range.today.rawValue
+        } else { pondTab = 0 }
+        openPond.send(())
+    }
+
+    func navigateToInsights(_ tab: InsightTab = .today) {
+        insightTab = tab
+        page = 6
+        openInsights.send(())
+    }
+
+    @Published var recording: Bool {
         didSet {
-            UserDefaults.standard.set(recording, forKey: "record")
-            clipboardTimer?.invalidate()
-            guard recording else { return }
-            lastChange = NSPasteboard.general.changeCount
-            clipboardTimer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: true) { [weak self] _ in self?.poll(.general) }
+            preferences?.set(recording, forKey: "record")
+            syncClipboardTimer()
         }
     }
+    @Published var trackingActivity = false {
+        didSet {
+            guard trackingActivity != oldValue else { return }
+            activityDefaults?.set(trackingActivity, forKey: "activityTracking")
+            syncActivityTracking()
+        }
+    }
+    @Published var trackingNetwork = false {
+        didSet {
+            guard trackingNetwork != oldValue else { return }
+            activityDefaults?.set(trackingNetwork, forKey: "networkTracking")
+            resetNetworkSampling()
+            syncNetworkMonitor()
+            syncUsageTimer()
+        }
+    }
+    @Published var networkAlerts = false {
+        didSet {
+            guard networkAlerts != oldValue else { return }
+            alertSession = UUID()
+            alertsAuthorized = false
+            preferences?.set(networkAlerts, forKey: "networkAlerts")
+            syncNetworkMonitor()
+            networkAlertMessage = ""
+            if servicesActive, networkAlerts { checkAlertAuthorization(request: true) }
+        }
+    }
+    @Published var menuBarNetwork = false {
+        didSet {
+            preferences?.set(menuBarNetwork, forKey: "menuBarNetwork")
+            syncNetworkMonitor()
+            syncUsageTimer()
+            updateStatusItem?()
+        }
+    }
+    @Published var networkAlertMessage = ""
     var showCard: (() -> Void)?
     var showAquarium: (() -> Void)?
     var showPondWidget: (() -> Void)?
     var showClockWidget: (() -> Void)?
     var resetWidgets: (() -> Void)?
+    var updateStatusItem: (() -> Void)?
 
-    func refreshLaunchAtLogin() { launchAtLogin = SMAppService.mainApp.status == .enabled }
+    // Diagnostics can exercise persistence using a fresh suite without
+    // enabling any workspace, hardware, clipboard or authorization services.
+    init(preview: Bool = Pond.launchesWithoutData, activityDefaults: UserDefaults? = nil) {
+        let stored: UserDefaults? = preview ? nil : .standard
+        preferences = stored
+        self.activityDefaults = activityDefaults ?? stored
+        pond = Pond(preview: preview)
+        fan = FanControl(readHardware: !preview)
+        light = stored?.bool(forKey: "day") ?? false
+        card = stored?.object(forKey: "card") as? Bool ?? !preview
+        pondWidget = stored?.object(forKey: "pondWidget") as? Bool ?? !preview
+        clockWidget = stored?.object(forKey: "clockWidget") as? Bool ?? !preview
+        aquarium = stored?.object(forKey: "aquarium") as? Bool ?? !preview
+        floating = stored?.bool(forKey: "float") ?? false
+        keyboardLayout = stored?.string(forKey: "caiyu.keyboard") == "win" ? 1 : 0
+        launchAtLogin = !preview && SMAppService.mainApp.status == .enabled
+        recording = stored?.object(forKey: "record") as? Bool ?? !preview
+        trackingActivity = self.activityDefaults?.bool(forKey: "activityTracking") ?? false
+        trackingNetwork = self.activityDefaults?.bool(forKey: "networkTracking") ?? false
+        networkAlerts = stored?.bool(forKey: "networkAlerts") ?? false
+        menuBarNetwork = stored?.bool(forKey: "menuBarNetwork") ?? false
+        workApps = Set(self.activityDefaults?.stringArray(forKey: "activityWorkApps") ?? [])
+        loadActivity()
+    }
+
+    func refreshLaunchAtLogin() { if preferences != nil { launchAtLogin = SMAppService.mainApp.status == .enabled } }
 
     func setLaunchAtLogin(_ enabled: Bool) {
+        guard preferences != nil else { return }
         settingsMessage = ""
         do {
             if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
@@ -178,29 +347,368 @@ final class Monitor: ObservableObject {
     private var lastChange = -1
     private var clipboardTimer: Timer?
     private var usageTimer: Timer?
+    private var activityTimer: Timer?
     private var refreshing = false
+    private var started = false
+    private var servicesActive: Bool { started && preferences != nil }
+    private var sleeping = false
+    private var screensAsleep = false
+    private var activitySampler = ActivitySampler()
+    private var activationObserver: NSObjectProtocol?
+    private var workspaceObservers: [NSObjectProtocol] = []
+    private var pathMonitor: NWPathMonitor?
+    private(set) var pathSession: UUID?
+    private var pathSampler = NetworkPathSampler()
+    private let alertDelegate = NetworkAlertDelegate() // UNUserNotificationCenter.delegate is weak.
+    private var alertCenter: UNUserNotificationCenter?
+    private(set) var alertSession = UUID()
+    private var alertsAuthorized = false
 
     func start() {
-        usage.sample()
-        refreshPower()
+        guard activityDefaults != nil, !started else { return }
+        started = true
+        if servicesActive {
+            // The notification center requires a bundled application.
+            if Bundle.main.bundleIdentifier != nil {
+                alertCenter = .current()
+                alertCenter?.delegate = alertDelegate
+            }
+            observeSleep()
+            refreshPower()
+            syncClipboardTimer()
+            if networkAlerts { checkAlertAuthorization(request: false) }
+            Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.refreshPower() }
+        }
+        syncActivityTracking()
+        syncNetworkMonitor()
         syncUsageTimer()
-        Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.refreshPower() }
+    }
+
+    private func syncClipboardTimer() {
+        clipboardTimer?.invalidate()
+        guard preferences != nil, recording else { return }
+        lastChange = NSPasteboard.general.changeCount
+        clipboardTimer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: true) { [weak self] _ in self?.poll(.general) }
     }
 
     private func syncUsageTimer() {
-        let active = card || popoverVisible
+        guard servicesActive else { return }
+        if (!card && !popoverVisible) || sleeping {
+            usage.previous = nil
+            usage.cpu = nil
+        }
+        let active = !sleeping && (card || popoverVisible || recordsNetwork || menuBarNetwork)
         if active {
-            guard usageTimer == nil else { return }
-            usage.sample()
-            usageTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.usage.sample() }
+            if usageTimer != nil {
+                if (card || popoverVisible) && usage.previous == nil { usage.sampleResources() }
+                return
+            }
+            sampleUsage()
+            usageTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] timer in
+                guard let self, self.usageTimer === timer else { return }
+                self.sampleUsage()
+            }
         } else {
             usageTimer?.invalidate()
             usageTimer = nil
+            usage.resetNetwork()
+            networkHistory.removeAll()
         }
     }
 
+    private func sampleUsage() {
+        if card || popoverVisible {
+            usage.sample()
+        } else {
+            usage.previous = nil
+            usage.sampleNetwork(InterfaceTraffic.snapshot(), at: ProcessInfo.processInfo.systemUptime)
+        }
+        recordNetworkSample()
+    }
+
+    // System sleep is also a network boundary when app tracking is off.
+    private func observeSleep() {
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification,
+                     NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification] {
+            workspaceObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                self?.handleSleepEvent(note.name)
+            })
+        }
+    }
+
+    func handleSleepEvent(_ name: Notification.Name, at now: Date = Date()) {
+        switch name {
+        case NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification:
+            let goingToSleep = name == NSWorkspace.willSleepNotification
+            if goingToSleep { sampleActivity() }
+            sleeping = goingToSleep
+            resetNetworkSampling()
+            syncNetworkMonitor()
+            syncUsageTimer()
+        case NSWorkspace.screensDidSleepNotification:
+            sampleActivity()
+            screensAsleep = true
+        case NSWorkspace.screensDidWakeNotification:
+            screensAsleep = false
+            if recordsActivity {
+                activity.recordWake(now: now)
+                saveActivity()
+            }
+        default:
+            return
+        }
+        syncActivityTracking()
+    }
+
+    deinit {
+        activityTimer?.invalidate()
+        usageTimer?.invalidate()
+        clipboardTimer?.invalidate()
+        pathMonitor?.cancel()
+        if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
+        for observer in workspaceObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
+    }
+
+    private func syncActivityTracking() {
+        activitySampler = ActivitySampler()
+        activityTimer?.invalidate()
+        activityTimer = nil
+        if let activationObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(activationObserver)
+            self.activationObserver = nil
+        }
+        guard servicesActive, recordsActivity, !sleeping, !screensAsleep else { return }
+        let timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] timer in
+            guard let self, self.activityTimer === timer else { return }
+            self.sampleActivity()
+        }
+        activityTimer = timer
+        let center = NSWorkspace.shared.notificationCenter
+        activationObserver = center.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
+                                                object: nil, queue: .main) { [weak self, weak timer] note in
+            guard let self, let timer, self.activityTimer === timer else { return }
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            // Even switching to our own app / an unidentified process ends
+            // the previous app's interval, but doesn't count an activation.
+            self.sampleActivity(at: Date(), app: AppActivity.foreground(app),
+                                idleSeconds: ActivityFormatting.idleSeconds(), activated: true)
+        }
+        sampleActivity()
+    }
+
+    private func sampleActivity() {
+        guard servicesActive, recordsActivity, !sleeping, !screensAsleep else { return }
+        sampleActivity(at: Date(), app: AppActivity.foreground(NSWorkspace.shared.frontmostApplication),
+                       idleSeconds: ActivityFormatting.idleSeconds())
+    }
+
+    func sampleActivity(at now: Date, app: AppActivity?, idleSeconds: TimeInterval, activated: Bool = false) {
+        guard recordsActivity, !sleeping, !screensAsleep else { return }
+        activitySampler.sample(at: now, app: app, idleSeconds: idleSeconds, into: &activity)
+        if activated, let app { activity.recordActivation(id: app.id, name: app.name, now: now) }
+        saveActivity()
+    }
+
+    private func loadActivity() {
+        guard let stored = activityDefaults?.object(forKey: LocalActivityLedger.storage) else { return }
+        guard let data = stored as? Data,
+              var ledger = try? JSONDecoder().decode(LocalActivityLedger.self, from: data) else {
+            protectActivity(stored)
+            return
+        }
+        lastActivityData = data
+        let count = ledger.days.count
+        ledger.trim()
+        activity = ledger
+        if ledger.days.count != count { saveActivity(allowEmpty: true) }
+    }
+
+    private func protectActivity(_ original: Any) {
+        activityRecoveryArchive = original as? Data ?? (try? PropertyListSerialization.data(
+            fromPropertyList: [original], format: .binary, options: 0
+        ))
+        activityStorageIssue = "活动存档无法读取或版本较新，已暂停写入。请先导出原档，确认清除后才能重新记录。"
+        syncActivityTracking()
+        syncNetworkMonitor()
+        syncUsageTimer()
+    }
+
+    func exportActivityOriginal(to url: URL) throws {
+        guard let activityRecoveryArchive else { throw CocoaError(.fileNoSuchFile) }
+        try activityRecoveryArchive.write(to: url, options: .atomic)
+    }
+
+    private func saveActivity(allowEmpty: Bool = false) {
+        guard let activityDefaults, activityStorageIssue == nil, allowEmpty || !activity.days.isEmpty else { return }
+        // A second writer may have upgraded the archive since launch.
+        if let current = activityDefaults.object(forKey: LocalActivityLedger.storage),
+           (current as? Data) == nil || (current as? Data) != lastActivityData {
+            protectActivity(current)
+            return
+        }
+        guard let data = try? JSONEncoder().encode(activity) else { return }
+        guard data != lastActivityData else { return }
+        activityDefaults.set(data, forKey: LocalActivityLedger.storage)
+        lastActivityData = data
+    }
+
+    private func checkAlertAuthorization(request: Bool) {
+        let session = alertSession
+        guard let center = alertCenter else {
+            networkAlerts = false
+            networkAlertMessage = "无法使用系统通知，请从应用包启动。"
+            return
+        }
+        let complete: (Bool, Error?) -> Void = { [weak self] granted, error in
+            DispatchQueue.main.async { [weak self] in
+                self?.finishAlertAuthorization(granted: granted, error: error, session: session)
+            }
+        }
+        if request {
+            center.requestAuthorization(options: [.alert], completionHandler: complete)
+        } else {
+            // Startup must not prompt for permission.
+            center.getNotificationSettings { settings in
+                complete(settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional, nil)
+            }
+        }
+    }
+
+    func finishAlertAuthorization(granted: Bool, error: Error?, session: UUID) {
+        guard networkAlerts, alertSession == session else { return }
+        guard granted, error == nil else {
+            networkAlerts = false
+            networkAlertMessage = error.map { "通知授权失败：\($0.localizedDescription)" }
+                ?? "未获得通知权限，可在系统设置中允许后再开启。"
+            return
+        }
+        alertsAuthorized = true
+        networkAlertMessage = ""
+    }
+
+    func flushActivity() {
+        guard activityStorageIssue == nil else { return }
+        sampleActivity()
+        if servicesActive, recordsNetwork, !sleeping {
+            usage.sampleNetwork(InterfaceTraffic.snapshot(), at: ProcessInfo.processInfo.systemUptime)
+            recordNetworkSample()
+        }
+        saveActivity()
+    }
+
+    private func stopNetworkMonitor() {
+        pathSession = nil
+        pathMonitor?.pathUpdateHandler = nil
+        pathMonitor?.cancel()
+        pathMonitor = nil
+        pathSampler = NetworkPathSampler()
+        networkConnection = NetworkConnection(available: false, interface: "未启用")
+    }
+
+    private func resetNetworkSampling() {
+        stopNetworkMonitor()
+        usage.resetNetwork()
+        networkHistory.removeAll()
+        updateStatusItem?()
+    }
+
+    private func syncNetworkMonitor() {
+        guard started else { return }
+        guard !sleeping, recordsNetwork || menuBarNetwork || networkAlerts || (popoverVisible && page == 6) else {
+            if pathSession != nil { stopNetworkMonitor() }
+            return
+        }
+        guard pathSession == nil else { return }
+        let session = UUID()
+        pathSession = session
+        networkConnection = NetworkConnection()
+        guard servicesActive else { return } // Isolated diagnostics inject path changes.
+        let monitor = NWPathMonitor()
+        let queue = DispatchQueue(label: "caiyu.network-path", qos: .utility)
+        monitor.pathUpdateHandler = { [weak self] path in
+            let available = path.status == .satisfied
+            let type = path.usesInterfaceType(.wifi) ? "Wi‑Fi" :
+                path.usesInterfaceType(.wiredEthernet) ? "以太网" :
+                path.usesInterfaceType(.cellular) ? "蜂窝网络" :
+                path.usesInterfaceType(.other) ? "其他网络" : "macOS 网络路径"
+            DispatchQueue.main.async { [weak self] in
+                self?.receiveNetworkPath(NetworkConnection(available: available, interface: type), session: session)
+            }
+        }
+        pathMonitor = monitor
+        monitor.start(queue: queue)
+    }
+
+    func receiveNetworkPath(_ connection: NetworkConnection, session: UUID, at now: Date = Date()) {
+        guard session == pathSession else { return } // queued before cancel, pause, clear or sleep
+        let previous = pathSampler.available
+        // Do not put a previous connection's rate back in the menu on reconnect.
+        if previous != nil && (previous != connection.available || networkConnection.interface != connection.interface) {
+            usage.resetNetwork()
+        }
+        pathSampler.observe(connection.available, at: now, recording: recordsNetwork, into: &activity)
+        networkConnection = connection
+        if menuBarNetwork { updateStatusItem?() }
+        if recordsNetwork, previous != nil { saveActivity() }
+        if servicesActive, networkAlerts, previous == true, !connection.available { notifyNetworkUnavailable() }
+    }
+
+    private func notifyNetworkUnavailable() {
+        guard alertsAuthorized, let alertCenter else { return }
+        let session = alertSession
+        let content = UNMutableNotificationContent()
+        content.title = "网络连接中断"
+        content.body = "macOS 报告当前网络路径不可用。"
+        let request = UNNotificationRequest(identifier: NetworkAlertDelegate.prefix + UUID().uuidString,
+                                            content: content, trigger: nil)
+        alertCenter.add(request) { [weak self] error in
+            DispatchQueue.main.async { [weak self] in
+                self?.finishAlertDelivery(error: error, session: session)
+            }
+        }
+    }
+
+    func finishAlertDelivery(error: Error?, session: UUID) {
+        guard networkAlerts, alertSession == session else { return }
+        networkAlertMessage = error.map { "断网通知发送失败：\($0.localizedDescription)" } ?? ""
+    }
+
+    func recordNetworkSample(at now: Date = Date()) {
+        let bytes = usage.takeNetworkDelta()
+        guard !sleeping else { return }
+        if recordsNetwork {
+            let changed = activity.recordNetwork(down: bytes.down, up: bytes.up, now: now,
+                                                 rates: rateAvailable ? (usage.networkDown, usage.networkUp) : nil)
+            if let available = pathSampler.available {
+                pathSampler.observe(available, at: now, recording: true, into: &activity)
+            }
+            if changed || pathSampler.available == false { saveActivity() }
+        }
+        networkHistory.removeAll { $0.id >= now || now.timeIntervalSince($0.id) > 120 }
+        if rateAvailable {
+            networkHistory.append(NetworkSample(id: now, down: usage.networkDown, up: usage.networkUp))
+        }
+        if networkHistory.count > 60 { networkHistory.removeFirst(networkHistory.count - 60) }
+        updateStatusItem?()
+    }
+
+    func clearActivityData() {
+        resetNetworkSampling()
+        clearWorkApps()
+        activity.clear()
+        networkHistory.removeAll()
+        activityDefaults?.removeObject(forKey: LocalActivityLedger.storage)
+        lastActivityData = nil
+        activityRecoveryArchive = nil
+        activityStorageIssue = nil
+        syncActivityTracking()
+        syncNetworkMonitor()
+        syncUsageTimer()
+    }
+
     func refreshPower() {
-        guard !refreshing else { return }
+        guard preferences != nil, !refreshing else { return }
         refreshing = true
         DispatchQueue.global(qos: .utility).async {
             let snapshot = Power.read()

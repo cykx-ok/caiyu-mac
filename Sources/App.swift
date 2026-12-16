@@ -10,36 +10,67 @@ struct CaiyuApp: App {
 final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let model = Monitor()
     let popup = NSPopover()
-    let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    lazy var status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     var panel: NSPanel?
     var aquarium: NSPanel?
     var pondWidgetPanel: NSPanel?
     var clockWidgetPanel: NSPanel?
     private var pageObserver: AnyCancellable?
-    private var demoOriginalLight: Bool?
+    private var pondPreviewWindow: NSWindow?
 
     static let pondHeight: CGFloat = Dashboard.pondHeight
     static let baseHeight: CGFloat = Dashboard.baseHeight
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
+    @MainActor func applicationDidFinishLaunching(_ notification: Notification) {
         if CommandLine.arguments.contains("--check") {
+            if CommandLine.arguments.contains("--menu-only") {
+                checkStatusMenu()
+                exit(0)
+            }
             Diagnostics.run()
             exit(0)
         }
+        if CommandLine.arguments.contains("--pond-check") {
+            PondWorkstationCheck.run()
+            exit(0)
+        }
+        if CommandLine.arguments.contains("--pond-snapshots") {
+            do {
+                try PondSnapshotAudit.run()
+                exit(0)
+            } catch {
+                FileHandle.standardError.write(Data("Pond snapshot failed: \(error)\n".utf8))
+                exit(1)
+            }
+        }
+        if CommandLine.arguments.contains("--pond-desktop-check") {
+            pondPreviewWindow = PondWorkstationPreview.open(model: model)
+            configurePopover()
+            model.revealTodayHeatmap = { [weak self] in self?.openTodayHeatmap() }
+            model.pondWidget = true
+            updatePondWidget()
+            launchDesktopAudit()
+            return
+        }
+        if PondWorkstationPreview.requested {
+            pondPreviewWindow = PondWorkstationPreview.open(model: model)
+            return
+        }
         let button = status.button
-        button?.image = NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: "菜鱼小助手")
-        button?.toolTip = "菜鱼小助手 · 电池 / 剪贴板 / 组件 / 风扇 / 温度 / 鱼塘"
+        button?.image = Self.menuFish
+        button?.imagePosition = .imageLeading
+        button?.toolTip = "菜鱼 Mac 小助手 · 电池 / 剪贴板 / 组件 / 风扇 / 温度 / 鱼塘 / 电脑状态"
         button?.target = self
         button?.action = #selector(toggle)
         _ = button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
-        popup.behavior = .transient
-        popup.delegate = self
-        popup.contentViewController = NSHostingController(rootView: Dashboard(model: model, page: Binding(get: { self.model.page }, set: { self.model.page = $0 }), pondTab: Binding(get: { self.model.pondTab }, set: { self.model.pondTab = $0 })))
+        configurePopover()
         model.showCard = { [weak self] in self?.updatePanel() }
         model.showAquarium = { [weak self] in self?.updateAquarium() }
         model.showPondWidget = { [weak self] in self?.updatePondWidget() }
         model.showClockWidget = { [weak self] in self?.updateClockWidget() }
         model.resetWidgets = { [weak self] in self?.resetWidgetPositions() }
+        model.revealTodayHeatmap = { [weak self] in self?.openTodayHeatmap() }
+        model.updateStatusItem = { [weak self] in self?.updateStatusItem() }
         model.start()
         updatePanel()
         updateAquarium()
@@ -51,19 +82,51 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             model.pond.resume()
         }
         pageObserver = model.$page.receive(on: RunLoop.main).sink { [weak self] page in self?.resize(page) }
-        if !UserDefaults.standard.bool(forKey: "introduced") {
+        updateStatusItem()
+        if model.pond.isPreview {
+            if CommandLine.arguments.contains("--demo") { runDemo() }
+        } else if CommandLine.arguments.contains("--open-insights") {
+            model.navigateToInsights()
+            openWindowSoon(pond: false)
+        } else if !UserDefaults.standard.bool(forKey: "introduced") {
             UserDefaults.standard.set(true, forKey: "introduced")
             openWindowSoon(pond: false)
         } else if CommandLine.arguments.contains("--open-window") {
             openWindowSoon(pond: true)
         }
-        if CommandLine.arguments.contains("--demo") { runDemo() }
         NotificationCenter.default.addObserver(self, selector: #selector(keepVisible), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+    }
+
+    private func configurePopover() {
+        popup.behavior = .transient
+        popup.delegate = self
+        let root = Dashboard(model: model, page: Binding(get: { self.model.page }, set: { self.model.page = $0 }),
+                             pondTab: Binding(get: { self.model.pondTab }, set: { self.model.pondTab = $0 }))
+        popup.contentViewController = NSHostingController(rootView: root)
+    }
+
+    @MainActor private func launchDesktopAudit() {
+        Task { @MainActor in
+            do {
+                guard let panel = pondWidgetPanel, let owner = pondPreviewWindow,
+                      let anchor = status.button else { throw PondUIAudit.Failure(message: "Desktop fixture did not create its windows.") }
+                anchor.image = NSImage(systemSymbolName: "testtube.2", accessibilityDescription: "菜鱼工作台自检")
+                panel.level = .floating
+                panel.orderFrontRegardless()
+                owner.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps: true)
+                try await PondUIAudit.desktop(in: panel, owner: owner, model: model, popup: popup, reopen: openTodayHeatmap)
+                exit(0)
+            } catch {
+                FileHandle.standardError.write(Data("Pond desktop audit: \(error.localizedDescription)\n".utf8))
+                exit(1)
+            }
+        }
     }
 
     /// `--demo`：用模拟数据在固定位置的独立窗口里轮播各个页面、日落切换与鱼塘子视图，供录屏；退出应用即结束。
     private func runDemo() {
-        demoOriginalLight = model.light
+        PondSnapshotAudit.loadInsights(into: model, date: model.activityDate)
         panel?.orderOut(nil)
         aquarium?.orderOut(nil)
         pondWidgetPanel?.orderOut(nil)
@@ -90,7 +153,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         tank.orderFrontRegardless()
         model.history = [
             "https://github.com/cykx-ok/caiyu-mac/releases/latest",
-            "菜鱼小助手 v0.5.0：每日敲击目标、风扇趋势与更顺手的组件 / 剪贴板体验。",
+            "菜鱼 Mac 小助手：电脑状态、前台应用时长、网络波动与累计成长鱼塘。",
             "今天下午三点评审会，记得带上最新截图。",
         ]
         model.pinned = ["swiftc -O -parse-as-library Sources/*.swift -o build/Caiyu"]
@@ -100,13 +163,13 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         let sequence: [(page: Int, tab: Int, light: Bool)] = [
             (0, 0, true), (1, 0, true), (2, 0, true), (3, 0, true), (4, 0, true),
-            (5, 0, true), (5, 1, true), (5, 2, false), (5, 3, false), (5, 4, false),
+            (5, 0, true), (5, 1, true), (5, 2, false), (5, 3, false), (5, 4, false), (6, 0, false),
         ]
         func show(_ shot: (page: Int, tab: Int, light: Bool)) {
             model.light = shot.light
             model.page = shot.page
             model.pondTab = shot.tab
-            let height: CGFloat = shot.page == 5 ? Self.pondHeight + 40 : Self.baseHeight + 40
+            let height: CGFloat = shot.page == 5 ? Self.pondHeight + 40 : shot.page == 6 ? 624 : Self.baseHeight + 40
             window.setFrame(NSRect(x: x, y: top - height, width: width, height: height), display: true)
         }
         show(sequence[0])
@@ -129,8 +192,13 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        model.pond.pause()
-        if let demoOriginalLight { model.light = demoOriginalLight }
+        guard !model.pond.isPreview else { return }
+        model.flushActivity()
+        model.pond.save()
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        pondPreviewWindow != nil
     }
 
     func popoverDidShow(_ notification: Notification) { model.popoverVisible = true }
@@ -148,7 +216,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func resize(_ page: Int) {
         guard popup.contentViewController != nil else { return }
-        popup.contentSize = NSSize(width: 356, height: page == 5 ? Self.pondHeight : Self.baseHeight)
+        popup.contentSize = Dashboard.size(for: page)
     }
 
     @objc func toggle() {
@@ -172,10 +240,21 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// 右键菜单：不开面板也能快速开关桌面小组件。
     private func showStatusMenu() {
         guard let button = status.button else { return }
+        makeStatusMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 2), in: button)
+    }
+
+    private func makeStatusMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        menu.addItem(menuItem("打开菜鱼小助手", #selector(openFromMenu), key: "o"))
+        menu.addItem(menuItem("打开菜鱼 Mac 小助手", #selector(openFromMenu), key: "o"))
+        menu.addItem(menuItem("剪贴板历史", #selector(openClipboardFromMenu), key: "b"))
         menu.addItem(menuItem("直达鱼塘", #selector(openPondFromMenu), key: "p"))
+        menu.addItem(menuItem("今日键盘热力图", #selector(openTodayHeatmap), key: "h"))
+        menu.addItem(menuItem("今日用机与开屏", #selector(openInsightsFromMenu), key: "u"))
+        menu.addItem(menuItem("应用使用排行", #selector(openAppsFromMenu), key: "a"))
+        menu.addItem(menuItem("网络波动与流量", #selector(openNetworkFromMenu), key: "n"))
+        menu.addItem(.separator())
+        menu.addItem(widgetItem("菜单栏显示实时网速", on: model.menuBarNetwork, action: #selector(toggleNetworkMenuFromMenu)))
         menu.addItem(.separator())
         menu.addItem(widgetItem("系统资源卡片", on: model.card, action: #selector(toggleCardFromMenu)))
         menu.addItem(widgetItem("今日鱼塘", on: model.pondWidget, action: #selector(togglePondWidgetFromMenu)))
@@ -187,8 +266,44 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         menu.addItem(.separator())
         menu.addItem(widgetItem("置于其他窗口上方", on: model.floating, action: #selector(toggleFloatingFromMenu)))
         menu.addItem(.separator())
-        menu.addItem(menuItem("退出菜鱼小助手", #selector(quitFromMenu), key: "q"))
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 2), in: button)
+        menu.addItem(menuItem("退出菜鱼 Mac 小助手", #selector(quitFromMenu), key: "q"))
+        return menu
+    }
+
+    /// Drive the actual menu actions on an isolated status item, without global input or user preferences.
+    @MainActor private func checkStatusMenu() {
+        precondition(model.pond.isPreview && !model.menuBarNetwork)
+        configurePopover()
+        defer {
+            popup.performClose(nil)
+            NSStatusBar.system.removeStatusItem(status)
+        }
+        guard let button = status.button else { preconditionFailure("Missing status bar button") }
+        model.updateStatusItem = { [weak self] in self?.updateStatusItem() }
+        updateStatusItem()
+        precondition(button.title.isEmpty && button.image?.isTemplate == true)
+        precondition(button.image?.size == NSSize(width: 18, height: 18))
+        func choose(_ name: String) {
+            let menu = makeStatusMenu()
+            let index = menu.indexOfItem(withTitle: name)
+            precondition(index >= 0)
+            menu.performActionForItem(at: index)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.12))
+        }
+        choose("菜单栏显示实时网速")
+        precondition(button.title == "采样中" && button.image == nil)
+        PondSnapshotAudit.loadInsights(into: model, date: model.activityDate)
+        updateStatusItem()
+        precondition(button.title.contains("↓") && button.title.contains("↑"))
+        choose("菜单栏显示实时网速")
+        precondition(button.image?.isTemplate == true && button.title.isEmpty)
+        for (name, tab) in [("应用使用排行", InsightTab.apps), ("网络波动与流量", .network), ("今日用机与开屏", .today)] {
+            choose(name)
+            precondition(popup.isShown && model.page == 6 && model.insightTab == tab)
+        }
+        choose("剪贴板历史")
+        precondition(model.page == 1)
+        print("Menu passed: template → sampling → rates → template, popover, apps/network/today and clipboard")
     }
 
     private func menuItem(_ title: String, _ action: Selector, key: String) -> NSMenuItem {
@@ -205,9 +320,62 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     @objc private func openFromMenu() { if !popup.isShown { togglePopup() } }
 
-    @objc private func openPondFromMenu() {
-        model.page = 5
+    @objc private func openClipboardFromMenu() {
+        model.page = 1
+        model.openClipboard.send(())
         if !popup.isShown { togglePopup() }
+    }
+
+    @objc private func openPondFromMenu() {
+        model.navigateToPond(todayHeatmap: false)
+        if !popup.isShown { togglePopup() }
+    }
+
+    @objc private func openTodayHeatmap() {
+        model.navigateToPond(todayHeatmap: true)
+        if !popup.isShown { togglePopup() }
+    }
+
+    @objc private func openInsightsFromMenu() {
+        model.navigateToInsights()
+        if !popup.isShown { togglePopup() }
+    }
+
+    @objc private func toggleNetworkMenuFromMenu() { model.menuBarNetwork.toggle() }
+
+    @objc private func openAppsFromMenu() {
+        model.navigateToInsights(.apps)
+        if !popup.isShown { togglePopup() }
+    }
+
+    @objc private func openNetworkFromMenu() {
+        model.navigateToInsights(.network)
+        if !popup.isShown { togglePopup() }
+    }
+
+    private static let menuFish: NSImage? = {
+        guard let url = Bundle.main.url(forResource: "MenuFish", withExtension: "png"),
+              let image = NSImage(contentsOf: url) else {
+            return NSImage(systemSymbolName: "fish", accessibilityDescription: "菜鱼 Mac 小助手")
+        }
+        image.size = NSSize(width: 18, height: 18)
+        image.isTemplate = true
+        image.accessibilityDescription = "菜鱼 Mac 小助手"
+        return image
+    }()
+
+    private func updateStatusItem() {
+        guard let button = status.button else { return }
+        if model.menuBarNetwork {
+            button.image = nil
+            button.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+            button.title = model.networkMenuTitle
+            button.toolTip = "菜鱼 · \(model.networkConnection.title) · \(button.title)\n右键查看网络波动与流量"
+        } else {
+            button.image = Self.menuFish
+            button.title = ""
+            button.toolTip = "菜鱼 Mac 小助手 · 电池 / 剪贴板 / 组件 / 风扇 / 温度 / 鱼塘 / 电脑状态"
+        }
     }
 
     @objc private func toggleCardFromMenu() { model.card.toggle() }
@@ -278,17 +446,21 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func updatePondWidget() {
         guard model.pondWidget else { pondWidgetPanel?.orderOut(nil); return }
         if pondWidgetPanel == nil {
-            let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 356, height: 140), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            let window = PondDesktopPanel(contentRect: NSRect(origin: .zero, size: PondDesktopPanel.size),
+                                          styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             window.backgroundColor = .clear
             window.isOpaque = false
             window.hidesOnDeactivate = false
             window.isMovableByWindowBackground = true
             window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
-            window.contentView = NSHostingView(rootView: PondWidget(model: model, pond: model.pond))
+            window.contentView = NSHostingView(rootView: PondWidget(model: model, pond: model.pond, desktopInteraction: true))
             pondWidgetPanel = window
-            let restored = window.setFrameUsingName("CaiyuPondWidget")
-            if !restored || abs(window.frame.width - 356) > 1 || abs(window.frame.height - 140) > 1 { placePondWidget() }
-            window.setFrameAutosaveName("CaiyuPondWidget")
+            let restored = !model.pond.isPreview && window.setFrameUsingName("CaiyuPondWidget")
+            if !restored || window.frame.size != PondDesktopPanel.size {
+                window.setContentSize(PondDesktopPanel.size)
+                placePondWidget()
+            }
+            if !model.pond.isPreview { window.setFrameAutosaveName("CaiyuPondWidget") }
         }
         pondWidgetPanel?.level = widgetLevel()
         if let panel = pondWidgetPanel, !NSScreen.screens.contains(where: { $0.visibleFrame.contains(panel.frame) }) { placePondWidget() }
