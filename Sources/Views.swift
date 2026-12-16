@@ -34,7 +34,13 @@ struct Dashboard: View {
     static let baseHeight: CGFloat = 456
     static let pondHeight: CGFloat = 608
     static func size(for page: Int) -> NSSize {
-        let height = page == 5 ? pondHeight : page == 6 ? 584 : baseHeight
+        let height: CGFloat
+        switch page {
+        case 5: height = pondHeight
+        case 2: height = 560
+        case 6, 7: height = 584
+        default: height = baseHeight
+        }
         return NSSize(width: 396, height: height + 40)
     }
     private var height: CGFloat {
@@ -57,6 +63,7 @@ struct Dashboard: View {
                     case 4: TemperatureView(model: model)
                     case 5: PondView(model: model, pond: model.pond, tab: $pondTab)
                     case 6: MacInsightsView(model: model)
+                    case 7: LabView(model: model)
                     default: battery
                     }
                 }
@@ -74,6 +81,7 @@ struct Dashboard: View {
         .onReceive(model.openPond) { page = 5; showSettings = false }
         .onReceive(model.openInsights) { page = 6; showSettings = false }
         .onReceive(model.openClipboard) { page = 1; showSettings = false }
+        .onReceive(model.openLab) { page = 7; showSettings = false }
     }
 
     private var header: some View {
@@ -132,7 +140,9 @@ struct Dashboard: View {
     }
 
     private var battery: some View {
+        ScrollView {
         VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 15) {
                 ZStack {
                     Circle().stroke(model.muted.opacity(0.14), lineWidth: 8)
@@ -164,6 +174,26 @@ struct Dashboard: View {
                     }
                 }
                 Spacer(minLength: 0)
+            }
+            Divider().opacity(0.45)
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("电池净功率").font(.system(size: 10, weight: .medium)).foregroundColor(model.muted)
+                    Text(model.battery.powerText).font(.system(size: 17, weight: .bold, design: .rounded))
+                        .foregroundColor(model.mint).monospacedDigit()
+                    Text(model.battery.watts == nil ? "功率不可用" : model.battery.flow)
+                        .font(.system(size: 10)).foregroundColor(model.muted)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("适配器功率").font(.system(size: 10, weight: .medium)).foregroundColor(model.muted)
+                    Text(model.battery.adapter.map { "\($0) W" } ?? "—").font(.system(size: 17, weight: .bold, design: .rounded))
+                        .foregroundColor(model.apricot).monospacedDigit()
+                    Text(model.battery.adapter == nil ? "未报告适配器" : "额定功率，不是实时输入")
+                        .font(.system(size: 10)).foregroundColor(model.muted).lineLimit(1).minimumScaleFactor(0.8)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
             }
             .caiyuCard(model, radius: 20, padding: 15)
 
@@ -198,8 +228,11 @@ struct Dashboard: View {
             Button("打开系统电池设置 ↗") { NSWorkspace.shared.open(Charge.settings) }
                 .buttonStyle(.link).font(.system(size: 12))
             batteryTip
-            Spacer(minLength: 0)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.bottom, 4)
+        }
+        .scrollIndicators(.visible)
     }
 
     private var batteryTip: some View {

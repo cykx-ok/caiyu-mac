@@ -194,6 +194,7 @@ struct AppTabBar: View {
         Tab(id: 4, title: "温度", icon: "thermometer.medium"),
         Tab(id: 5, title: "鱼塘", icon: "fish"),
         Tab(id: 6, title: "状态", icon: "waveform.path.ecg"),
+        Tab(id: 7, title: "实验室", icon: "flask"),
     ]
 
     @ObservedObject var model: Monitor

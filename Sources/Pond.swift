@@ -1,5 +1,6 @@
 import AppKit
 import Carbon
+import CoreGraphics
 
 struct PondLog: Codable {
     struct Day: Codable {
@@ -452,13 +453,29 @@ extension Species {
     ]
 }
 
+/// A listen-only session tap keeps counting while Caiyu is in the background.
+/// NSEvent's global monitor needs Accessibility for key events on some systems;
+/// Input Monitoring is enough for a passive CGEvent tap.
+private let pondEventTapCallback: CGEventTapCallBack = { _, type, event, userInfo in
+    guard let userInfo else { return Unmanaged.passUnretained(event) }
+    let pond = Unmanaged<Pond>.fromOpaque(userInfo).takeUnretainedValue()
+    if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+        pond.reenableTap()
+    } else if type == .keyDown || type == .flagsChanged {
+        pond.consumeTap(type: type, event: event)
+    }
+    return Unmanaged.passUnretained(event)
+}
+
 final class Pond: ObservableObject {
     static let storage = "caiyu.pond.v1"
     private static let recovery = "caiyu.pond.v1.unreadable"
     private static let autoKey = "caiyu.pond.auto"
     private let defaults: UserDefaults?
-    private var global: Any?
-    private var local: Any?
+    private var tap: CFMachPort?
+    private var tapSource: CFRunLoopSource?
+    private var workspaceObservers: [NSObjectProtocol] = []
+    private var activationObserver: NSObjectProtocol?
     private var dirty = false
     private var today = Calendar.current.startOfDay(for: Date())
     @Published private(set) var log = PondLog()
@@ -470,6 +487,9 @@ final class Pond: ObservableObject {
     private var protectedArchive: Data?
 
     var isPreview: Bool { defaults == nil }
+    /// The tap, not a local app-active monitor, is what keeps counting in the background.
+    var isListeningSystemWide: Bool { enabled && tap != nil }
+    func tapIsEnabledForCheck() -> Bool? { tap.map { CGEvent.tapIsEnabled(tap: $0) } }
 
     enum RecordingStatus {
         case idle, active, paused, needsPermission, preview
@@ -516,8 +536,27 @@ final class Pond: ObservableObject {
                 storageIssue = "原存档暂时无法读取，记录已停止。可在设置导出原档或恢复有效备份。"
             }
         }
-        guard !preview, schedulesSaves else { return }
+        guard !preview else { return }
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
+            workspaceObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.refreshAfterSystemEvent()
+            })
+        }
+        activationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.refreshAfterSystemEvent()
+        }
+        guard schedulesSaves else { return }
         Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in self?.save() }
+    }
+
+    deinit {
+        stopTap()
+        let workspace = NSWorkspace.shared.notificationCenter
+        for observer in workspaceObservers { workspace.removeObserver(observer) }
+        if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }
     }
 
     func save() {
@@ -589,16 +628,17 @@ final class Pond: ObservableObject {
     func resume() {
         guard storageIssue == nil, defaults?.bool(forKey: Self.autoKey) == true, !enabled else { return }
         guard CGPreflightListenEventAccess() else { needsPermission = true; return }
-        start()
+        guard armTap() else { needsPermission = true; return }
+        needsPermission = false
+        enabled = true
     }
 
     func start() {
         guard !enabled, defaults != nil, storageIssue == nil else { return }
-        guard CGPreflightListenEventAccess() || CGRequestListenEventAccess() else { needsPermission = true; return }
-        let mask: NSEvent.EventTypeMask = [.keyDown, .flagsChanged]
-        global = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in self?.count(event) }
-        local = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in self?.count(event); return event }
-        guard global != nil, local != nil else { pause(); needsPermission = true; return }
+        if !CGPreflightListenEventAccess() {
+            guard CGRequestListenEventAccess() else { needsPermission = true; return }
+        }
+        guard armTap() else { needsPermission = true; return }
         needsPermission = false
         enabled = true
         defaults?.set(true, forKey: Self.autoKey)
@@ -609,25 +649,106 @@ final class Pond: ObservableObject {
         enabled = false
         needsPermission = false
         defaults?.set(false, forKey: Self.autoKey)
-        if let global { NSEvent.removeMonitor(global) }
-        if let local { NSEvent.removeMonitor(local) }
-        global = nil
-        local = nil
+        stopTap()
         save()
     }
 
-    private func count(_ event: NSEvent) {
-        guard enabled, !IsSecureEventInputEnabled() else { return }
-        let code = Int(event.keyCode)
-        let shortcut = event.type == .keyDown && !event.modifierFlags.intersection([.command, .option, .control]).isEmpty
-        if event.type == .flagsChanged {
-            if code != 57 {
-                guard let mask = Self.modifiers[code], event.modifierFlags.rawValue & mask != 0 else { return }
+    /// 睡眠唤醒、会话切换或从系统设置返回时检查权限和 tap，不弹系统授权。
+    private func refreshAfterSystemEvent() {
+        guard defaults != nil, storageIssue == nil else { return }
+        if enabled {
+            if let tap {
+                if !CGEvent.tapIsEnabled(tap: tap) { CGEvent.tapEnable(tap: tap, enable: true) }
+            } else if CGPreflightListenEventAccess() {
+                if !armTap() { enabled = false; needsPermission = true }
             }
-        } else if event.isARepeat { return }
+        } else if defaults?.bool(forKey: Self.autoKey) == true, CGPreflightListenEventAccess() {
+            _ = armTap()
+            enabled = tap != nil
+            needsPermission = !enabled
+        }
+    }
+
+    private func armTap() -> Bool {
+        guard tap == nil else { return true }
+        let mask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.flagsChanged.rawValue)
+        guard let newTap = CGEvent.tapCreate(
+            tap: .cgSessionEventTap,
+            place: .headInsertEventTap,
+            options: .listenOnly,
+            eventsOfInterest: CGEventMask(mask),
+            callback: pondEventTapCallback,
+            userInfo: Unmanaged.passUnretained(self).toOpaque()
+        ) else { return false }
+        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, newTap, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: newTap, enable: true)
+        tap = newTap
+        tapSource = source
+        return true
+    }
+
+    private func stopTap() {
+        guard let tap else { return }
+        CGEvent.tapEnable(tap: tap, enable: false)
+        if let tapSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), tapSource, .commonModes) }
+        CFMachPortInvalidate(tap)
+        self.tap = nil
+        tapSource = nil
+    }
+
+    fileprivate func reenableTap() {
+        guard enabled, let tap else { return }
+        CGEvent.tapEnable(tap: tap, enable: true)
+    }
+
+    fileprivate func consumeTap(type: CGEventType, event: CGEvent) {
+        guard enabled else { return }
+        let flagsChanged = type == .flagsChanged
+        let accepted = Self.acceptedKey(
+            code: Int(event.getIntegerValueField(.keyboardEventKeycode)),
+            flagsChanged: flagsChanged,
+            flags: event.flags,
+            isRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
+            secureInput: IsSecureEventInputEnabled()
+        )
+        guard let accepted else { return }
+        record(code: accepted.code, shortcut: accepted.shortcut)
+    }
+
+    /// Pure key filter used by the tap and diagnostics; no position or text is read.
+    static func acceptedKey(code: Int, flagsChanged: Bool, flags: CGEventFlags, isRepeat: Bool,
+                            secureInput: Bool = false) -> (code: Int, shortcut: Bool)? {
+        guard !secureInput, (0...Int(UInt16.max)).contains(code) else { return nil }
+        if flagsChanged {
+            if code == 57 {
+                guard flags.contains(.maskAlphaShift) else { return nil }
+            } else {
+                guard let mask = modifierFlag(for: code), flags.contains(mask) else { return nil }
+            }
+            return (code, false)
+        }
+        guard !isRepeat else { return nil }
+        let shortcut = flags.contains(.maskCommand) || flags.contains(.maskAlternate) || flags.contains(.maskControl)
+        return (code, shortcut)
+    }
+
+    static func modifierFlag(for code: Int) -> CGEventFlags? {
+        switch code {
+        case 54, 55: return .maskCommand
+        case 56, 60: return .maskShift
+        case 58, 61: return .maskAlternate
+        case 59, 62: return .maskControl
+        case 63: return .maskSecondaryFn
+        default: return nil
+        }
+    }
+
+    private func record(code: Int, shortcut: Bool) {
+        guard enabled, !IsSecureEventInputEnabled() else { return }
         let achievements = log.career.achievements.keys
         let species = log.career.species.keys
-        log.add(code, at: Date(), shortcut: shortcut && event.type == .keyDown)
+        log.add(code, at: Date(), shortcut: shortcut)
         dirty = true
         guard log.career.achievements.count != achievements.count || log.career.species.count != species.count else { return }
         let unlocked = Self.unlockFeedback(log, excludingAchievements: Set(achievements), excludingSpecies: Set(species))
@@ -640,7 +761,6 @@ final class Pond: ObservableObject {
         return badges.map { "成就 · \($0.title)" } + fish.map { "收藏 · \($0.name)" }
     }
 
-    private static let modifiers: [Int: UInt] = [54:16, 55:8, 56:2, 58:32, 59:1, 60:4, 61:64, 62:8192, 63:NSEvent.ModifierFlags.function.rawValue]
     static let names: [Int: String] = {
         let basic = "A S D F H G Z X C V § B Q W E R Y T 1 2 3 4 6 5 = 9 7 - 8 0 ] O U [ I P 回车 L J ' K ; \\ , / N M . Tab 空格 ` 删除".split(separator: " ")
         var names = Dictionary(uniqueKeysWithValues: basic.enumerated().map { ($0.offset, String($0.element)) })

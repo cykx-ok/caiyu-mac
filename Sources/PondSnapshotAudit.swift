@@ -77,6 +77,10 @@ enum PondSnapshotAudit {
         model.usage.memory = 61
         model.usage.disk = 57
         model.usage.diskFreeBytes = 212_600_000_000
+        model.power = Power(health: "95%", cycles: "189", charge: "62%", state: "使用电池")
+        model.battery = BatteryReading(voltage: 12_800, current: -1_150, adapter: nil, capacity: 5_505,
+                                       design: 6_075, charge: 62, minutes: 248, external: false, charging: false)
+        model.display = DisplayReading(brightness: 62, modeHz: 120, maximumHz: 120, builtIn: true)
         precondition(model.activity.dayFor(model.activityDate).appRanking.first?.name == "Safari")
         precondition(model.activity.week(ending: model.activityDate).allSatisfy { $0.activeSeconds > 0 })
     }
@@ -101,15 +105,21 @@ enum PondSnapshotAudit {
                     }
                 }
             }
-            try save(PondWidget(model: model, pond: model.pond, fixedDate: date), width: 356, height: 140,
+            model.pond.preview(PondLog.workspaceSample(now: date))
+            try save(WidgetPreviewCard(model: model, kind: .network), width: 356, height: 148,
                      to: output.appendingPathComponent("\(theme)-widget.png"))
+            try save(WidgetPreviewCard(model: model, kind: .battery), width: 356, height: 148,
+                     to: output.appendingPathComponent("\(theme)-widget-battery.png"))
+            try save(WidgetPreviewCard(model: model, kind: .screen), width: 356, height: 148,
+                     to: output.appendingPathComponent("\(theme)-widget-screen.png"))
+            total += 2
             model.pond.preview(PondLog())
             try save(panel(model, date: date, tab: 0), width: 276, height: 522,
                      to: output.appendingPathComponent("\(theme)-276-empty.png"))
             total += 2
             model.pond.preview(sample)
             let size = Dashboard.size(for: 6)
-            for (tab, name) in [(InsightTab.today, "insights"), (.apps, "apps"), (.network, "network")] {
+            for (tab, name) in [(InsightTab.today, "insights"), (.apps, "apps"), (.network, "network"), (.device, "device")] {
                 model.insightTab = tab
                 try save(Dashboard(model: model, page: .constant(6), pondTab: .constant(0))
                     .environment(\.pondStaticPreview, true),
@@ -133,8 +143,23 @@ enum PondSnapshotAudit {
                 .environment(\.pondStaticPreview, true), width: settingsSize.width, height: settingsSize.height,
                 to: output.appendingPathComponent("\(theme)-insights-settings.png"))
             total += 1
+            model.widgets = .preview
+            let widgetSize = Dashboard.size(for: 2)
+            try save(Dashboard(model: model, page: .constant(2), pondTab: .constant(0))
+                .environment(\.pondStaticPreview, true), width: widgetSize.width, height: widgetSize.height,
+                to: output.appendingPathComponent("\(theme)-widgets-center.png"))
+            total += 1
+            let labSize = Dashboard.size(for: 7)
+            for (tool, label) in [(LabTool.wifi, "wifi"), (.windows, "windows"), (.screenshot, "screenshot")] {
+                model.labTool = tool
+                try save(Dashboard(model: model, page: .constant(7), pondTab: .constant(0))
+                    .environment(\.pondStaticPreview, true), width: labSize.width, height: labSize.height,
+                    to: output.appendingPathComponent("\(theme)-lab-\(label).png"))
+                total += 1
+            }
+            model.labTool = .wifi
         }
-        print("PASS: \(total) isolated screenshots (276pt/356pt, day/deep sea, keyboard layouts and Mac Insights): \(output.path)")
+        print("PASS: \(total) isolated screenshots (276pt/356pt, day/deep sea, keyboard layouts, Mac Insights, Device, Widget Center and Lab): \(output.path)")
     }
 
     private static func panel(_ model: Monitor, date: Date, tab: Int) -> some View {

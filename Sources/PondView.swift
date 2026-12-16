@@ -171,7 +171,7 @@ struct PondView: View {
             HStack(spacing: 6) {
                 Label("桌面鱼缸", systemImage: "fish").font(.caption)
                 Spacer()
-                if !pond.isPreview { CaiyuSwitch(model: model, label: "桌面鱼缸", isOn: $model.aquarium) }
+                if !pond.isPreview { CaiyuSwitch(model: model, label: "桌面鱼缸", isOn: model.binding(for: .aquarium)) }
                 else { Text("预览不改正式设置").font(.caption2).foregroundColor(model.muted) }
             }
             .padding(.horizontal, 2)

@@ -3,6 +3,7 @@ import Combine
 import Darwin
 import Network
 import ServiceManagement
+import SwiftUI
 import UserNotifications
 
 struct Power {
@@ -175,11 +176,14 @@ final class Monitor: ObservableObject {
     let fan: FanControl
     private let preferences: UserDefaults?
     private let activityDefaults: UserDefaults?
+    var localDataDefaults: UserDefaults? { activityDefaults }
     private var lastActivityData: Data?
     @Published var page = 0 {
         didSet { syncNetworkMonitor(); syncUsageTimer() }
     }
     @Published var power = Power()
+    @Published var battery = BatteryReading()
+    @Published var display = DisplayReading()
     @Published var usage = Usage()
     @Published var activity = LocalActivityLedger()
     @Published private(set) var activityStorageIssue: String?
@@ -226,11 +230,37 @@ final class Monitor: ObservableObject {
     @Published var message = ""
     @Published var applying = false
     @Published var light: Bool { didSet { preferences?.set(light, forKey: "day") } }
-    @Published var card: Bool { didSet { preferences?.set(card, forKey: "card"); showCard?(); syncUsageTimer() } }
-    @Published var pondWidget: Bool { didSet { preferences?.set(pondWidget, forKey: "pondWidget"); showPondWidget?() } }
-    @Published var clockWidget: Bool { didSet { preferences?.set(clockWidget, forKey: "clockWidget"); showClockWidget?() } }
-    @Published var floating: Bool { didSet { preferences?.set(floating, forKey: "float"); showCard?(); showAquarium?(); showPondWidget?(); showClockWidget?() } }
-    @Published var aquarium: Bool { didSet { preferences?.set(aquarium, forKey: "aquarium"); showAquarium?() } }
+    @Published var widgets: WidgetSettings {
+        didSet {
+            guard widgets != oldValue else { return }
+            if let preferences { WidgetStore.save(widgets, to: preferences) }
+            syncWidgets?()
+            syncUsageTimer()
+            syncNetworkMonitor()
+        }
+    }
+    @Published var floating: Bool { didSet { preferences?.set(floating, forKey: "float"); syncWidgets?() } }
+    private var resourceWidgetOn: Bool { widgets.enabled.contains(.resources) }
+    private var networkWidgetOn: Bool { preferences != nil && widgets.enabled.contains(.network) }
+
+    func isWidgetOn(_ kind: WidgetKind) -> Bool { widgets.enabled.contains(kind) }
+
+    func setWidget(_ kind: WidgetKind, _ on: Bool) {
+        var updated = widgets
+        if on { updated.enabled.insert(kind) } else { updated.enabled.remove(kind) }
+        widgets = updated
+    }
+
+    func binding(for kind: WidgetKind) -> Binding<Bool> {
+        Binding(get: { [weak self] in self?.widgets.enabled.contains(kind) ?? false },
+                set: { [weak self] in self?.setWidget(kind, $0) })
+    }
+
+    func applyTemplate(_ template: WidgetTemplate) {
+        var updated = widgets
+        updated.add(template.kinds)
+        widgets = updated
+    }
     /// 0 = Mac 键盘，1 = Windows 键盘；只影响热力图的底行和修饰键名称。
     @Published var keyboardLayout: Int { didSet { if preferences != nil { Pond.windowsKeyboard = keyboardLayout == 1 } } }
     @Published var pondTab = 0
@@ -243,6 +273,8 @@ final class Monitor: ObservableObject {
     let openPond = PassthroughSubject<Void, Never>()
     let openInsights = PassthroughSubject<Void, Never>()
     let openClipboard = PassthroughSubject<Void, Never>()
+    let openLab = PassthroughSubject<Void, Never>()
+    @Published var labTool: LabTool = .wifi
     var revealTodayHeatmap: (() -> Void)?
 
     func navigateToPond(todayHeatmap: Bool) {
@@ -258,6 +290,12 @@ final class Monitor: ObservableObject {
         insightTab = tab
         page = 6
         openInsights.send(())
+    }
+
+    func navigateToLab(_ tool: LabTool = .wifi) {
+        labTool = tool
+        page = 7
+        openLab.send(())
     }
 
     @Published var recording: Bool {
@@ -302,11 +340,9 @@ final class Monitor: ObservableObject {
         }
     }
     @Published var networkAlertMessage = ""
-    var showCard: (() -> Void)?
-    var showAquarium: (() -> Void)?
-    var showPondWidget: (() -> Void)?
-    var showClockWidget: (() -> Void)?
+    var syncWidgets: (() -> Void)?
     var resetWidgets: (() -> Void)?
+    var resetWidget: ((WidgetKind) -> Void)?
     var updateStatusItem: (() -> Void)?
 
     // Diagnostics can exercise persistence using a fresh suite without
@@ -318,10 +354,7 @@ final class Monitor: ObservableObject {
         pond = Pond(preview: preview)
         fan = FanControl(readHardware: !preview)
         light = stored?.bool(forKey: "day") ?? false
-        card = stored?.object(forKey: "card") as? Bool ?? !preview
-        pondWidget = stored?.object(forKey: "pondWidget") as? Bool ?? !preview
-        clockWidget = stored?.object(forKey: "clockWidget") as? Bool ?? !preview
-        aquarium = stored?.object(forKey: "aquarium") as? Bool ?? !preview
+        widgets = preview ? WidgetSettings.preview : (stored.map(WidgetStore.loadOrMigrate) ?? WidgetSettings.preview)
         floating = stored?.bool(forKey: "float") ?? false
         keyboardLayout = stored?.string(forKey: "caiyu.keyboard") == "win" ? 1 : 0
         launchAtLogin = !preview && SMAppService.mainApp.status == .enabled
@@ -396,14 +429,14 @@ final class Monitor: ObservableObject {
 
     private func syncUsageTimer() {
         guard servicesActive else { return }
-        if (!card && !popoverVisible) || sleeping {
+        if (!resourceWidgetOn && !popoverVisible) || sleeping {
             usage.previous = nil
             usage.cpu = nil
         }
-        let active = !sleeping && (card || popoverVisible || recordsNetwork || menuBarNetwork)
+        let active = !sleeping && (resourceWidgetOn || popoverVisible || recordsNetwork || menuBarNetwork || networkWidgetOn)
         if active {
             if usageTimer != nil {
-                if (card || popoverVisible) && usage.previous == nil { usage.sampleResources() }
+                if (resourceWidgetOn || popoverVisible) && usage.previous == nil { usage.sampleResources() }
                 return
             }
             sampleUsage()
@@ -420,7 +453,7 @@ final class Monitor: ObservableObject {
     }
 
     private func sampleUsage() {
-        if card || popoverVisible {
+        if resourceWidgetOn || popoverVisible {
             usage.sample()
         } else {
             usage.previous = nil
@@ -618,7 +651,7 @@ final class Monitor: ObservableObject {
 
     private func syncNetworkMonitor() {
         guard started else { return }
-        guard !sleeping, recordsNetwork || menuBarNetwork || networkAlerts || (popoverVisible && page == 6) else {
+        guard !sleeping, recordsNetwork || menuBarNetwork || networkAlerts || networkWidgetOn || (popoverVisible && (page == 6 || page == 7)) else {
             if pathSession != nil { stopNetworkMonitor() }
             return
         }
@@ -713,9 +746,17 @@ final class Monitor: ObservableObject {
     func refreshPower() {
         guard preferences != nil, !refreshing else { return }
         refreshing = true
+        let displaySnapshot = DisplayReading.read()
         DispatchQueue.global(qos: .utility).async {
             let snapshot = Power.read()
-            DispatchQueue.main.async { self.power = snapshot; self.refreshing = false }
+            let batterySnapshot = BatteryReading.read()
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.power = snapshot
+                self.battery = batterySnapshot
+                self.display = displaySnapshot
+                self.refreshing = false
+            }
         }
     }
 
@@ -735,6 +776,19 @@ final class Monitor: ObservableObject {
         board.setString(text, forType: .string)
         lastChange = board.changeCount
         NSApp.hide(nil)
+    }
+
+    /// Explicit tool actions (OCR text copy) must not be pulled back into the
+    /// passive clipboard text history on the next poll.
+    func copyWithoutHistory(_ text: String) {
+        let board = NSPasteboard.general
+        board.clearContents()
+        board.setString(text, forType: .string)
+        lastChange = board.changeCount
+    }
+
+    func syncClipboardChangeCount() {
+        lastChange = NSPasteboard.general.changeCount
     }
 
     func togglePin(_ text: String) {

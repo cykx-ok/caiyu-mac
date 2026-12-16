@@ -27,11 +27,15 @@ struct ResourceCard: View {
                 gauge("磁盘", model.usage.disk, model.apricot)
             }
             Divider().opacity(0.45)
-            HStack(spacing: 12) {
-                WidgetBadge(icon: "arrow.down", text: model.speedText(model.usage.networkDown), color: model.mint)
-                WidgetBadge(icon: "arrow.up", text: model.speedText(model.usage.networkUp), color: model.sky)
-                Spacer()
-                WidgetBadge(icon: "battery.75", text: model.power.charge, color: model.muted)
+            if model.widgets.resourceFooter {
+                HStack(spacing: 12) {
+                    WidgetBadge(icon: "arrow.down", text: model.speedText(model.usage.networkDown), color: model.mint)
+                    WidgetBadge(icon: "arrow.up", text: model.speedText(model.usage.networkUp), color: model.sky)
+                    Spacer()
+                    WidgetBadge(icon: "battery.75", text: model.power.charge, color: model.muted)
+                }
+            } else {
+                Spacer(minLength: 0)
             }
         }
         .padding(16)
@@ -293,11 +297,13 @@ struct ClockFace: View {
         let parts = Self.parts(of: date)
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 5) {
-                    Image(systemName: parts.isNight ? "moon.stars.fill" : "sun.max.fill").font(.system(size: 10, weight: .semibold))
-                    Text(parts.greeting).font(.system(size: 10.5, weight: .medium))
+                if model.widgets.clockGreeting {
+                    HStack(spacing: 5) {
+                        Image(systemName: parts.isNight ? "moon.stars.fill" : "sun.max.fill").font(.system(size: 10, weight: .semibold))
+                        Text(parts.greeting).font(.system(size: 10.5, weight: .medium))
+                    }
+                    .foregroundColor(parts.isNight ? model.sky : model.mint)
                 }
-                .foregroundColor(parts.isNight ? model.sky : model.mint)
                 Text(parts.time)
                     .font(.system(size: 38, weight: .bold, design: .rounded))
                     .monospacedDigit()
@@ -344,101 +350,4 @@ struct ClockFace: View {
     }
 }
 
-/// 「组件」页：集中管理四个桌面小组件与置顶开关。
-struct WidgetCenterView: View {
-    @ObservedObject var model: Monitor
 
-    private var activeCount: Int {
-        [model.card, model.pondWidget, model.aquarium, model.clockWidget].filter { $0 }.count
-    }
-
-    private var anyActive: Bool { activeCount > 0 }
-
-    private var allActive: Bool {
-        model.card && model.pondWidget && model.aquarium && model.clockWidget
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("桌面小组件").font(.system(size: 15, weight: .semibold, design: .rounded))
-                    Text("把常用信息放到桌面，拖动即可调整位置").font(.system(size: 10.5)).foregroundColor(model.muted)
-                }
-                Spacer()
-                StatusChip(text: "\(activeCount) / 4 已开启", icon: nil, color: activeCount > 0 ? model.mint : model.muted)
-            }
-            widgetRow(icon: "waveform.path.ecg", color: model.mint, title: "系统资源卡片", detail: "CPU、内存、磁盘、网络与电量", isOn: $model.card)
-            widgetRow(icon: "chart.bar.xaxis", color: model.sky, title: "今日鱼塘", detail: "累计等级、常用键与 24 小时节奏", isOn: $model.pondWidget)
-            widgetRow(icon: "fish", color: model.apricot, title: "桌面鱼缸", detail: "会游动的小鱼、水草和气泡", isOn: $model.aquarium)
-            widgetRow(icon: "clock", color: model.mint, title: "桌面时钟", detail: "大号时间、日期问候与今日进度", isOn: $model.clockWidget)
-            HStack(spacing: 9) {
-                Image(systemName: "pin").font(.system(size: 11, weight: .semibold)).foregroundColor(model.muted).frame(width: 28, height: 28)
-                    .background(model.muted.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("置于其他窗口上方").font(.system(size: 12.5, weight: .medium))
-                    Text("所有桌面小组件都会浮在最前").font(.system(size: 10)).foregroundColor(model.muted)
-                }
-                Spacer(minLength: 4)
-                CaiyuSwitch(model: model, label: "置于其他窗口上方", isOn: $model.floating)
-            }
-            .padding(8)
-            .background(model.surface.opacity(0.62), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(model.hairline, lineWidth: 1))
-            .opacity(anyActive ? 1 : 0.5)
-            .disabled(!anyActive)
-            HStack(spacing: 5) {
-                Image(systemName: "hand.draw").font(.system(size: 10))
-                Text("位置会自动记住").font(.system(size: 10.5))
-                Spacer()
-                Button {
-                    withAnimation(.easeOut(duration: 0.2)) {
-                        let target = !allActive
-                        model.card = target
-                        model.pondWidget = target
-                        model.aquarium = target
-                        model.clockWidget = target
-                    }
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: allActive ? "rectangle.compress.vertical" : "square.grid.2x2").font(.system(size: 9, weight: .semibold))
-                        Text(allActive ? "全部收起" : "全部开启").font(.system(size: 10.5, weight: .medium))
-                    }
-                    .foregroundColor(model.mint)
-                }
-                .buttonStyle(.plain)
-                .help(allActive ? "关闭全部桌面小组件" : "开启全部桌面小组件")
-                Button {
-                    model.resetWidgets?()
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "arrow.counterclockwise").font(.system(size: 9, weight: .semibold))
-                        Text("重置位置").font(.system(size: 10.5, weight: .medium))
-                    }
-                    .foregroundColor(anyActive ? model.mint : model.muted.opacity(0.5))
-                }
-                .buttonStyle(.plain)
-                .disabled(!anyActive)
-                .help("把桌面小组件放回屏幕右上角")
-            }.foregroundColor(model.muted)
-            Spacer(minLength: 0)
-        }
-    }
-
-    private func widgetRow(icon: String, color: Color, title: String, detail: String, isOn: Binding<Bool>) -> some View {
-        HStack(spacing: 9) {
-            Image(systemName: icon).font(.system(size: 13, weight: .semibold)).foregroundColor(color)
-                .frame(width: 28, height: 28)
-                .background(color.opacity(0.13), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.system(size: 12.5, weight: .medium))
-                Text(detail).font(.system(size: 10)).foregroundColor(model.muted)
-            }
-            Spacer(minLength: 4)
-            CaiyuSwitch(model: model, label: title, isOn: isOn)
-        }
-        .padding(8)
-        .background(model.surface.opacity(isOn.wrappedValue ? 0.9 : 0.55), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(isOn.wrappedValue ? model.mint.opacity(0.22) : model.hairline, lineWidth: 1))
-    }
-}

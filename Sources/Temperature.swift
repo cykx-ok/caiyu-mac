@@ -31,12 +31,26 @@ final class TemperatureReader {
 
     static func group(_ name: String) -> String? {
         let label = name.lowercased()
-        if label.contains("keyboard") && !label.contains("backlight") && (label.contains("temp") || label == "keyboard") { return "键盘" }
-        if label.hasPrefix("pacc mtr temp") || label.hasPrefix("eacc mtr temp") { return "CPU" }
+        // Apple Silicon exposes CPU/SoC die readings as PMU tdie<N> / PMU2 tdie<N>.
+        // Do not include tdev (board) or tcal (calibration reference, not a temperature).
+        if label.hasPrefix("pacc mtr temp") || label.hasPrefix("eacc mtr temp")
+            || label.hasPrefix("soc mtr temp") || label.hasPrefix("pmu tdie") || label.hasPrefix("pmu2 tdie") { return "CPU" }
         if label.hasPrefix("gpu mtr temp") { return "GPU" }
         if label == "gas gauge battery" { return "电池" }
         if label.hasPrefix("nand ") && label.contains("temp") { return "闪存" }
+        if label.contains("keyboard") && !label.contains("backlight") && (label.contains("temp") || label == "keyboard") { return "键盘" }
         return nil
+    }
+
+    static let order = ["CPU", "GPU", "电池", "闪存"]
+
+    /// Only groups with a current numeric reading keep a card. Missing sensors are
+    /// removed from the page rather than shown as a dash or filled with a nearby value.
+    static func visibleKeys(in readings: [String: Double]) -> [String] {
+        order.filter { key in
+            guard let value = readings[key] else { return false }
+            return value.isFinite && value > 0 && value < 130
+        }
     }
 
     func sample() -> [String: Double] {
@@ -65,7 +79,11 @@ final class TemperatureSession: ObservableObject {
 struct TemperatureView: View {
     @ObservedObject var model: Monitor
     @StateObject private var session = TemperatureSession()
-    private let keys = ["CPU", "GPU", "电池", "闪存"]
+    private var keys: [String] { TemperatureReader.visibleKeys(in: session.readings) }
+    private var keyboardReading: Double? {
+        guard let value = session.readings["键盘"], value.isFinite, value > 0, value < 130 else { return nil }
+        return value
+    }
 
     func formatted(_ key: String) -> String {
         session.readings[key].map { String(format: "%.1f °C", $0) } ?? "—"
@@ -91,57 +109,64 @@ struct TemperatureView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous).fill(model.mint.opacity(0.12)).frame(width: 42, height: 42)
-                    Image(systemName: "keyboard").font(.system(size: 17, weight: .semibold)).foregroundColor(model.mint)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("键盘温度").font(.system(size: 13, weight: .semibold, design: .rounded))
-                    Text(session.readings["键盘"] == nil ? "未读取到独立键盘测温点" : "传感器读数 · 不代表键帽表面")
-                        .font(.system(size: 10)).foregroundColor(model.muted)
-                }
-                Spacer(minLength: 4)
-                Text(formatted("键盘"))
-                    .font(.system(size: 16, weight: .bold, design: .rounded))
-                    .foregroundColor(session.readings["键盘"] == nil ? model.muted : model.mint)
-                    .monospacedDigit()
-            }
-            .caiyuCard(model, radius: 18, padding: 12)
-
-            HStack {
-                Text("机内温度").font(.system(size: 13, weight: .semibold, design: .rounded))
-                Spacer()
-                Text("每 2 秒更新 · 同组取最高值").font(.system(size: 10)).foregroundColor(model.muted)
-            }
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                ForEach(keys, id: \.self) { key in
-                    let reading = session.readings[key]
-                    VStack(alignment: .leading, spacing: 7) {
-                        HStack(spacing: 5) {
-                            Image(systemName: icon(for: key)).font(.system(size: 11, weight: .semibold)).foregroundColor(color(for: key))
-                            Text(key).font(.system(size: 11, weight: .medium)).foregroundColor(model.muted)
-                            Spacer()
-                        }
-                        Text(formatted(key)).font(.system(size: 19, weight: .bold, design: .rounded)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.72)
-                        GeometryReader { proxy in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(model.muted.opacity(0.14))
-                                Capsule().fill(color(for: key)).frame(width: proxy.size.width * min(1, max(0, (reading ?? 20) / 100)))
-                            }
-                        }.frame(height: 4)
+            if let keyboardReading {
+                HStack(spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous).fill(model.mint.opacity(0.12)).frame(width: 42, height: 42)
+                        Image(systemName: "keyboard").font(.system(size: 17, weight: .semibold)).foregroundColor(model.mint)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .caiyuCard(model, radius: 14, padding: 10, shadow: false)
-                    .accessibilityElement(children: .combine)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("键盘温度").font(.system(size: 13, weight: .semibold, design: .rounded))
+                        Text("独立传感器读数 · 不代表键帽表面").font(.system(size: 10)).foregroundColor(model.muted)
+                    }
+                    Spacer(minLength: 4)
+                    Text(String(format: "%.1f °C", keyboardReading))
+                        .font(.system(size: 16, weight: .bold, design: .rounded))
+                        .foregroundColor(model.mint).monospacedDigit()
+                }
+                .caiyuCard(model, radius: 18, padding: 12)
+            }
+
+            if keys.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label("此 Mac 暂未提供可读的温度测点", systemImage: "thermometer").font(.system(size: 13, weight: .semibold))
+                    Text("读不到的传感器不会显示占位卡。请稍后重试，或查看风扇与系统状态。")
+                        .font(.system(size: 11)).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .caiyuCard(model, radius: 14, padding: 11, shadow: false)
+            } else {
+                HStack {
+                    Text("机内温度").font(.system(size: 13, weight: .semibold, design: .rounded))
+                    Spacer(minLength: 4)
+                    Text("每 2 秒更新 · 同组取最高值").font(.system(size: 10)).foregroundColor(model.muted)
+                }
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                    ForEach(keys, id: \.self) { key in
+                        let reading = session.readings[key]
+                        VStack(alignment: .leading, spacing: 7) {
+                            HStack(spacing: 5) {
+                                Image(systemName: icon(for: key)).font(.system(size: 11, weight: .semibold)).foregroundColor(color(for: key))
+                                Text(key).font(.system(size: 11, weight: .medium)).foregroundColor(model.muted)
+                                Spacer()
+                            }
+                            Text(formatted(key)).font(.system(size: 19, weight: .bold, design: .rounded)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.72)
+                            GeometryReader { proxy in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(model.muted.opacity(0.14))
+                                    Capsule().fill(color(for: key)).frame(width: proxy.size.width * min(1, max(0, (reading ?? 20) / 100)))
+                                }
+                            }.frame(height: 4)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .caiyuCard(model, radius: 14, padding: 10, shadow: false)
+                        .accessibilityElement(children: .combine)
+                    }
                 }
             }
-            if session.readings["键盘"] == nil {
-                HStack(alignment: .top, spacing: 6) {
-                    Image(systemName: "info.circle").font(.system(size: 10)).padding(.top, 1)
-                    Text("下方是机内温度，不代表键帽表面温度。").font(.system(size: 10.5))
-                }.foregroundColor(model.muted).padding(.horizontal, 2)
-            }
+            Text("只显示本次实测可读的项目，读不到的传感器已隐藏。机内温度不代表键帽或皮肤温度。")
+                .font(.system(size: 10.5)).foregroundColor(model.muted).padding(.horizontal, 2)
+                .fixedSize(horizontal: false, vertical: true)
             thermalTip
             Spacer(minLength: 0)
         }

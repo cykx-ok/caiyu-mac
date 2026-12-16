@@ -141,7 +141,7 @@ struct NetworkConnection: Equatable {
 }
 
 enum InsightTab: String, CaseIterable {
-    case today = "今日", apps = "应用", network = "网络"
+    case today = "今日", apps = "应用", network = "网络", device = "设备"
 }
 
 enum InsightRange: Int, CaseIterable {

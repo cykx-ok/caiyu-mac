@@ -56,15 +56,10 @@ private struct PondPreviewDashboard: View {
     let audit: PondPreviewAuditProbe?
     @State private var empty = false
     @State private var staticMotion = false
-    @State private var showCard = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             header
-            if showCard {
-                PondWidget(model: model, pond: model.pond, fixedDate: date, width: nil)
-                    .frame(maxWidth: 356).frame(maxWidth: .infinity, alignment: .center)
-            }
             PondView(model: model, pond: model.pond, tab: $model.pondTab, fixedDate: date, onHeatmapInteraction: audit?.observe)
         }
         .padding(13)
@@ -89,7 +84,6 @@ private struct PondPreviewDashboard: View {
                 Menu {
                     Toggle("显示空记录", isOn: $empty)
                     Toggle("预览减少动态", isOn: $staticMotion)
-                    Toggle("在工作台上方预览桌面卡", isOn: $showCard)
                 } label: { Label("试用选项", systemImage: "slider.horizontal.3") }
                 .menuStyle(.borderlessButton).fixedSize()
             }

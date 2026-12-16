@@ -3,7 +3,7 @@ import ImageIO
 import UniformTypeIdentifiers
 
 /// 用 `--check` 渲染的截图合成一张界面轮播 GIF（无需录屏权限）。
-/// 用法：./build/slideshow build screenshots/demo.gif [pond|insights]
+/// 用法：./build/slideshow build screenshots/demo.gif [current|insights|pond]
 
 struct Slide {
     let file: String
@@ -19,7 +19,8 @@ let general: [Slide] = [
     Slide(file: "day-clipboard.png", caption: "剪贴板 · 置顶、搜索与一键复制", width: 520),
     Slide(file: "day-2.png", caption: "组件 · 四个桌面小组件", width: 520),
     Slide(file: "day-widget-resource.png", caption: "系统资源卡片", width: 468),
-    Slide(file: "day-widget-pond.png", caption: "今日鱼塘 · 常用键与 24 小时节奏", width: 468),
+    Slide(file: "day-widget-network.png", caption: "网络卡片 · 实时上下行", width: 468),
+    Slide(file: "day-widget-battery.png", caption: "电池卡片 · 净功率与适配器功率", width: 468),
     Slide(file: "day-widget-clock.png", caption: "桌面时钟 · 问候与今日进度", width: 468),
     Slide(file: "day-aquarium.png", caption: "桌面鱼缸 · 会游动的小鱼", width: 468),
     Slide(file: "day-3.png", caption: "风扇 · 转速趋势、预设与临时加速", width: 520),
@@ -50,14 +51,18 @@ case "insights":
     ]
 case "current":
     slides = [
-        Slide(file: "sea-insights.png", caption: "今日 · 活跃时段与开屏次数", width: 520),
-        Slide(file: "day-apps.png", caption: "应用 · 前台用时与切换排行", width: 520),
-        Slide(file: "sea-network.png", caption: "网络 · 实时网速与流量变化", width: 520),
-        Slide(file: "sea-276-heatmap.png", caption: "键盘热力图 · 窄屏 Mac 布局", width: 490),
-        Slide(file: "day-356-overview.png", caption: "工作台 · 累计成长与今日统计", width: 470),
-        Slide(file: "day-356-achievements.png", caption: "成就 · 按累计记录自然解锁", width: 470),
+        Slide(file: "sea-device.png", caption: "状态 · 逐核负载、亮度时间流与帧率测试", width: 500),
+        Slide(file: "sea-lab-wifi.png", caption: "实验室 · Wi‑Fi 测点与距离粗估", width: 500),
+        Slide(file: "sea-lab-windows.png", caption: "实验室 · 窗口标签管理", width: 500),
+        Slide(file: "sea-lab-screenshot.png", caption: "实验室 · 截图钉桌面与本机 OCR", width: 500),
+        Slide(file: "sea-widgets-center.png", caption: "组件中心 · 原生预览与模板", width: 500),
+        Slide(file: "sea-widget-battery.png", caption: "电池卡片 · 电池净功率 / 适配器功率", width: 468),
+        Slide(file: "sea-insights.png", caption: "今日 · 活跃时段与开屏次数", width: 500),
+        Slide(file: "day-apps.png", caption: "应用 · 前台用时与切换排行", width: 500),
+        Slide(file: "sea-network.png", caption: "网络 · 实时网速与流量变化", width: 500),
+        Slide(file: "sea-276-heatmap.png", caption: "键盘热力图 · 窄屏 Mac 布局", width: 470),
+        Slide(file: "day-356-overview.png", caption: "鱼塘 · 累计成长与今日统计", width: 470),
         Slide(file: "sea-356-collection.png", caption: "海洋图鉴 · 14 种原创鱼类", width: 470),
-        Slide(file: "day-widget.png", caption: "桌面鱼塘 · 今日敲击与常用键", width: 470),
     ]
 default: slides = general
 }

@@ -108,9 +108,13 @@ enum PondUIAudit {
         throw Failure(message: "The heatmap grid did not accept a real Tab within \(limit) steps.")
     }
 
-    /// Verify the same native panel, drag region, button and popover used by normal startup with a synthetic model.
+    /// Verify a real new native desktop card: drag moves only the non-key panel,
+    /// and releasing near a screen edge snaps it without writing autosave state.
     static func desktop(in panel: NSWindow, owner: NSWindow, model: Monitor, popup: NSPopover, reopen: () -> Void) async throws {
         guard model.pond.isPreview, !model.pond.enabled else { throw Failure(message: "Refusing real-data desktop test.") }
+        guard let card = panel as? WidgetPanel, card.kind == .resources else {
+            throw Failure(message: "Desktop fixture is not the new native WidgetPanel.")
+        }
         guard try await wait(milliseconds: 1_500, until: { owner.isVisible && panel.isVisible }) else {
             throw Failure(message: "Desktop fixture did not appear (owner=\(owner.isVisible), panel=\(panel.isVisible), active=\(NSApp.isActive)).")
         }
@@ -118,9 +122,8 @@ enum PondUIAudit {
             throw Failure(message: "Desktop fixture could take focus or write a saved frame.")
         }
         guard let host = panel.contentView,
-              let drag = descendant(in: host, type: PondWidgetDragRegion.Surface.self),
-              let button = descendant(in: host, type: PondWidgetOpenButton.Control.self) else {
-            throw Failure(message: "Native drag region or heatmap button is missing.")
+              let drag = descendant(in: host, type: WidgetDragSurface.Surface.self) else {
+            throw Failure(message: "Native drag surface is missing from the desktop card.")
         }
         let dragPoint = drag.convert(NSPoint(x: drag.bounds.midX, y: drag.bounds.midY), to: nil)
         let old = panel.frame.origin
@@ -129,26 +132,29 @@ enum PondUIAudit {
         let destination = NSPoint(x: dragPoint.x + vector.x, y: dragPoint.y + vector.y)
         panel.sendEvent(try mouse(.leftMouseDown, panel, dragPoint))
         panel.sendEvent(try mouse(.leftMouseDragged, panel, destination))
-        panel.sendEvent(try mouse(.leftMouseUp, panel, dragPoint))
-        guard panel.frame.origin == NSPoint(x: old.x + vector.x, y: old.y + vector.y),
+        panel.sendEvent(try mouse(.leftMouseUp, panel, destination))
+        try await Task.sleep(for: .milliseconds(80))
+        guard abs(panel.frame.origin.x - (old.x + vector.x)) <= 0.5,
+              abs(panel.frame.origin.y - (old.y + vector.y)) <= 0.5,
               NSApp.keyWindow === keyBefore, !panel.isKeyWindow, !popup.isShown else {
             throw Failure(message: "Mouse drag did not move just the non-key card (\(old) → \(panel.frame.origin)).")
         }
-        print("PASS: desktop mouse drag moved the card without changing focus or opening the popup")
-        model.pondRange = PondLog.Range.lifetime.rawValue
-        model.pondTab = 4
-        let point = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
-        NSApp.postEvent(try mouse(.leftMouseUp, panel, point), atStart: true)
-        panel.sendEvent(try mouse(.leftMouseDown, panel, point))
-        guard try await wait(until: { popup.isShown && model.pondRange == PondLog.Range.today.rawValue && model.pondTab == 1 }) else {
-            throw Failure(message: "Desktop heatmap button did not open a popup at today's heatmap.")
+        print("PASS: desktop mouse drag moved the new card without changing focus or opening the popup")
+
+        if let visible = NSScreen.main?.visibleFrame {
+            let dx = dragPoint.x + ((visible.maxX - 12) - panel.frame.maxX)
+            let dy = dragPoint.y
+            panel.sendEvent(try mouse(.leftMouseDown, panel, dragPoint))
+            panel.sendEvent(try mouse(.leftMouseDragged, panel, NSPoint(x: dx, y: dy)))
+            panel.sendEvent(try mouse(.leftMouseUp, panel, NSPoint(x: dx, y: dy)))
+            try await Task.sleep(for: .milliseconds(100))
+            guard abs(panel.frame.maxX - visible.maxX) <= 0.5 else {
+                throw Failure(message: "Edge snap did not align the card to the visible screen edge (maxX \(panel.frame.maxX), expected \(visible.maxX)).")
+            }
         }
-        guard !panel.isKeyWindow else { throw Failure(message: "The desktop card became key.") }
-        reopen()
-        guard popup.isShown && model.page == 5 && model.pondTab == 1 else {
-            throw Failure(message: "The second heatmap route toggled away from the open popup.")
-        }
-        print("PASS: desktop native button opened today's heatmap and repeated routing kept the popup open")
+        guard !panel.isKeyWindow, !popup.isShown else { throw Failure(message: "Desktop snapping stole focus or opened the popup.") }
+        print("PASS: desktop edge snap aligned the card while keeping it non-key")
+        _ = reopen
     }
 
     private static func descendant<V: NSView>(in root: NSView, type: V.Type) -> V? {
