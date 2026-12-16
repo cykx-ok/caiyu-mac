@@ -44,7 +44,7 @@ enum SystemPermission: String, CaseIterable, Identifiable {
     var purpose: String {
         switch self {
         case .inputMonitoring:
-            return "允许菜鱼读取按键按下与松开事件，用来累计键位次数、热力图和成就。"
+            return "允许菜鱼读取按键按下与松开事件，用来累计键位次数、热力图和里程碑。"
         case .accessibility:
             return "允许读取和排列其他应用的窗口位置，并在你点击充电上限时操作系统滑块。"
         case .screenRecording:

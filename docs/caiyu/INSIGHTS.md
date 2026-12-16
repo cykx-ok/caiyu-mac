@@ -92,3 +92,13 @@
 **状态与文案。** 未获得且本地没申请过的项目显示「待申请」；申请或点过系统设置后仍未获得显示「未授权」并提示到系统设置手动开启；申请过是否成功只记在本机偏好 `permissionWizard.requested.v1`，不推测系统拒绝原因。屏幕录制授权后 macOS 可能要求重新打开应用，界面明确提示；通知授权后断网提醒仍需在设置里单独开启。所有权限均可选，向导在开始时、每项数据说明和总览页都重申未授权不影响核心功能。
 
 **测试与快照。** `--check` 新增 `OnboardingCheck`；`--check --menu-only` 断言右键「新手设置与权限…」进入向导且切到剪贴板会退出向导；`--pond-snapshots` 增加日间/深海的新手设置与权限总览 356 pt 以及 276 pt 窄屏向导，共 80 张隔离样本。设置页截图同步显示「新手设置与权限」卡片和当前已授权数量。
+
+## 0.9.0 功率说明与键盘记录口径
+
+**电池适配器文字口径。** 电池净功率仍只在电池的 `Voltage × InstantAmperage/Amperage` 可读时计算，正数充入电池、负数放电；这和「电池健康度/循环/容量」来自系统电源工具与 SmartBattery。顶部「电源适配器」在无外接电源时显示「未接电源 · 当前由电池供电」，外接时显示额定瓦数与「额定功率 · 非实时耗电」；外接但系统没给瓦数时显示「已接电源 · 系统未报告瓦数」。「功率怎么算」块明确写出：适配器标称功率是充电器额定值，协商档位上限是 `AdapterVoltage × Current`（mV × mA）换算成的瓦数（如 20 V × 3.35 A ≈ 67 W），二者只是供电上限，不是墙插实时输入，也不代表此刻整机功耗；macOS 不公开墙插实时输入功率。预计时间文案按来源区分「系统剩余时间估算」与「按容量与电流粗估」。
+
+**键盘记录修复。** `Pond.start()` 记录用户点击开启的意图 `pendingStart`：预检未授权时先置 `needsPermission` 并发起系统申请；用户从系统设置或权限向导返回，`refreshAfterSystemEvent()` / `refreshPermissionState()` 在只读预检通过后若存在 `pendingStart` 或上次已开启偏好 `autoKey` 则建立 tap 并续上统计，否则清掉过期的「需权限」提示。权限向导完成、进入键盘记录页和应用重新激活都会调用该同步；不会自动弹权限框。Caps Lock 的 `flagsChanged` 每次触发都计一次（开启和关闭都算一次按键）；修饰键仍按事件 flags 判断按下。
+
+**去鱼塘化但保留数据。** 存储键 `caiyu.pond.v1`、`PondLog` JSON 字段、`Achievement`/`Species` 的内部 id 与解锁时间不变，保证旧记录可解码；只改用户可见名称、图标与文案：`Species` 的展示改为「里程碑」+ 键帽徽标（`Species.badge`），`PondLog.titles` 改为中性阶段名，概览与桌面键盘卡用 `KeyboardLogMotif` 键帽图案替代鱼形插画，报告与热力图文案去掉鱼/海域/成长称呼。品牌头部的小鱼标志仍保留，作为全应用唯一品牌插画。
+
+**双架构与系统版本。** `build.sh` 通过 `CAIYU_ARCH` 选择 `arm64` 或 `x86_64`，两者均编译到 `macosx13.0`；Info.plist `LSMinimumSystemVersion = 13.0`，用 `lipo -archs`/`otool -l` 核对架构与 minos。Xcode 16.4 在本机（arm64）编译两种架构；Intel 产物在 Rosetta 2 下跑通全部诊断、82 张快照、焦点与桌面审计。实体 Intel 硬件与 macOS 13 真机未覆盖，README/Release 明确标注两者都要求 macOS 13 Ventura 及以上，且不提供 Windows 版本。截图新增 `{day,sea}-battery-plugged.png`，共 82 张。

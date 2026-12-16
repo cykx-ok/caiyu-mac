@@ -20,7 +20,7 @@ enum PondListenerCheck {
         precondition(Pond.acceptedKey(code: 55, flagsChanged: true, flags: .maskCommand, isRepeat: false)?.code == 55)
         precondition(Pond.acceptedKey(code: 63, flagsChanged: true, flags: .maskSecondaryFn, isRepeat: false)?.code == 63)
         precondition(Pond.acceptedKey(code: 57, flagsChanged: true, flags: .maskAlphaShift, isRepeat: false)?.code == 57)
-        precondition(Pond.acceptedKey(code: 57, flagsChanged: true, flags: [], isRepeat: false) == nil)
+        precondition(Pond.acceptedKey(code: 57, flagsChanged: true, flags: [], isRepeat: false)?.code == 57)
         precondition(Pond.modifierFlag(for: 54) == .maskCommand && Pond.modifierFlag(for: 62) == .maskControl)
         precondition(Pond.modifierFlag(for: 3) == nil)
 

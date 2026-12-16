@@ -246,10 +246,17 @@ enum HardwareCheck {
         // Remaining = 5505 * 38% = 2091.9 mAh, at 1150 mA ≈ 1.819 h ≈ 6549 s.
         expect(charging.estimatedSeconds == 6_549, "charging estimate")
         expect(charging.adapterNegotiatedWatts != nil && abs(charging.adapterNegotiatedWatts! - 67.8) < 0.01, "adapter watts")
+        expect(charging.adapterHeadline == "68 W" && charging.adapterSubheadline.contains("非实时"), "adapter headline")
+        expect(charging.adapterDetail.contains("协商"), "adapter detail")
+        expect(charging.adapterNegotiatedDetail == "约 67.8 W（20 V × 3.39 A）", "adapter calculation")
+        expect(charging.powerExplanation.contains("不是此刻实际耗电"), "adapter explanation")
         expect(charging.estimateText.contains("小时"), "estimate text")
         let discharging = BatteryReading(voltage: 12_800, current: -1_150, adapter: nil, capacity: 5_505,
                                          design: 6_075, charge: 62, minutes: 248, external: false, charging: false)
         expect(discharging.estimatedSeconds == 248 * 60 && discharging.estimateLabel == "预计续航", "discharging estimate")
+        expect(discharging.estimateSourceText == "系统剩余时间估算", "system estimate source")
+        expect(discharging.adapterHeadline == "未接电源" && discharging.adapterSubheadline == "当前由电池供电", "unplugged adapter")
+        expect(discharging.powerExplanation.contains("未接电源适配器"), "unplugged explanation")
         let idle = BatteryReading(voltage: 12_800, current: 0, adapter: 68, capacity: 5_505, design: 6_075,
                                   charge: 100, minutes: nil, external: true, charging: false)
         expect(idle.estimatedSeconds == nil && idle.estimateText != "", "idle estimate")

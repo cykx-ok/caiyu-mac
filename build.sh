@@ -7,10 +7,17 @@ case "${1:-}" in
     '') ;;
     *) printf '用法：%s [--pond-preview]\n' "$0" >&2; exit 2 ;;
 esac
+arch="${CAIYU_ARCH:-$(uname -m)}"
+case "$arch" in
+    arm64|x86_64) ;;
+    *) printf '不支持的架构：%s（可用 arm64 或 x86_64）\n' "$arch" >&2; exit 2 ;;
+esac
+out_dir="${CAIYU_OUT_DIR:-$PWD/build}"
+mkdir -p "$out_dir"
 if [[ $preview == 1 ]]; then
-    app="$PWD/build/菜鱼键盘记录预览.app"
+    app="$out_dir/菜鱼键盘记录预览.app"
 else
-    app="$PWD/build/菜鱼 Mac 小助手.app"
+    app="$out_dir/菜鱼 Mac 小助手.app"
 fi
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 python3 artwork.py "$app/Contents/Resources"
@@ -23,10 +30,10 @@ if [[ $preview == 1 ]]; then
     plutil -replace LSUIElement -bool NO "$plist"
     plutil -remove NSPasteboardUsageDescription "$plist"
 else
-    xcrun swiftc -target "$(uname -m)-apple-macosx13.0" -O Sources/FanSMC.swift Helper/main.swift -o "$app/Contents/MacOS/FanSession"
+    xcrun swiftc -target "$arch-apple-macosx13.0" -O Sources/FanSMC.swift Helper/main.swift -o "$app/Contents/MacOS/FanSession"
     codesign --force --sign - "$app/Contents/MacOS/FanSession"
 fi
-xcrun swiftc -target "$(uname -m)-apple-macosx13.0" -O -parse-as-library Sources/*.swift -o "$app/Contents/MacOS/Caiyu"
+xcrun swiftc -target "$arch-apple-macosx13.0" -O -parse-as-library Sources/*.swift -o "$app/Contents/MacOS/Caiyu"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
 echo "$app"

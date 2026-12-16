@@ -150,6 +150,17 @@ enum PondSnapshotAudit {
                 .environment(\.pondStaticPreview, true), width: batterySize.width, height: batterySize.height,
                 to: output.appendingPathComponent("\(theme)-battery.png"))
             total += 1
+            model.power = Power(health: "95%", cycles: "189", charge: "62%", state: "充电中")
+            model.battery = BatteryReading(voltage: 19_870, current: 1_520, adapter: 67, capacity: 5_505,
+                                           design: 6_075, charge: 62, minutes: 90, external: true, charging: true,
+                                           adapterVoltage: 20_000, adapterCurrent: 3_350)
+            try save(Dashboard(model: model, page: .constant(AppPage.battery), pondTab: .constant(0))
+                .environment(\.pondStaticPreview, true), width: batterySize.width, height: batterySize.height,
+                to: output.appendingPathComponent("\(theme)-battery-plugged.png"))
+            total += 1
+            model.power = Power(health: "95%", cycles: "189", charge: "62%", state: "使用电池")
+            model.battery = BatteryReading(voltage: 12_800, current: -1_150, adapter: nil, capacity: 5_505,
+                                           design: 6_075, charge: 62, minutes: 248, external: false, charging: false)
             let settingsSize = Dashboard.size(for: AppPage.battery)
             model.permissions.configurePreview(states: [
                 .inputMonitoring: .granted, .accessibility: .granted,
@@ -230,7 +241,7 @@ enum PondSnapshotAudit {
                 .screenRecording: .notRequested, .notifications: .notRequested,
             ], step: 0)
         }
-        print("PASS: \(total) isolated screenshots (276pt/356pt, day/deep sea, keyboard log, hardware/kernel/screen/clicks, battery, widget center, lab and onboarding): \(output.path)")
+        print("PASS: \(total) isolated screenshots (276pt/356pt, day/deep sea, keyboard log, hardware/kernel/screen/clicks, battery wired/unwired, widget center, lab and onboarding): \(output.path)")
     }
 
     private static func panel(_ model: Monitor, date: Date, tab: Int) -> some View {

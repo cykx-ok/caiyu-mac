@@ -208,10 +208,11 @@ struct Dashboard: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("适配器功率").font(.system(size: 10, weight: .medium)).foregroundColor(model.muted)
-                    Text(model.battery.adapter.map { "\($0) W" } ?? "—").font(.system(size: 17, weight: .bold, design: .rounded))
-                        .foregroundColor(model.apricot).monospacedDigit()
-                    Text(model.battery.adapter == nil ? "未报告适配器" : "额定/协商上限，非实时输入")
+                    Text("电源适配器").font(.system(size: 10, weight: .medium)).foregroundColor(model.muted)
+                    Text(model.battery.adapterHeadline).font(.system(size: 17, weight: .bold, design: .rounded))
+                        .foregroundColor(model.battery.adapter == nil ? model.muted : model.apricot).monospacedDigit()
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                    Text(model.battery.adapterSubheadline)
                         .font(.system(size: 10)).foregroundColor(model.muted).lineLimit(1).minimumScaleFactor(0.8)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -284,7 +285,7 @@ struct Dashboard: View {
                     Text(battery.estimateLabel).font(.system(size: 10, weight: .medium)).foregroundColor(model.muted)
                     Text(battery.estimateText).font(.system(size: 16, weight: .semibold, design: .rounded)).foregroundColor(model.apricot)
                         .lineLimit(1).minimumScaleFactor(0.72).monospacedDigit()
-                    Text("按容量与电流粗估").font(.system(size: 10)).foregroundColor(model.muted)
+                    Text(battery.estimateSourceText).font(.system(size: 10)).foregroundColor(model.muted)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -304,9 +305,17 @@ struct Dashboard: View {
                 .frame(height: 5)
                 .accessibilityHidden(true)
             }
-            Text("净功率 = 电池电压 × 电流；适配器 \(battery.adapterDetail)。macOS 不公开墙插实时输入功率，因此不把额定或协商值当作实时功耗。")
-                .font(.system(size: 10.5)).foregroundColor(model.muted)
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 4) {
+                Label("功率怎么算", systemImage: "info.circle")
+                    .font(.system(size: 10.5, weight: .semibold)).foregroundColor(model.ink.opacity(0.82))
+                Text("电池净功率 = 电池电压 × 电池电流；正数表示充进电池，负数表示从电池流出。")
+                Text(battery.powerExplanation)
+                Text("macOS 不提供墙插实时输入功率，以上都不是整机实时耗电。")
+            }
+            .font(.system(size: 10.5)).foregroundColor(model.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(9).frame(maxWidth: .infinity, alignment: .leading)
+            .background(model.mint.opacity(model.light ? 0.045 : 0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .caiyuCard(model, radius: 16, padding: 12, shadow: false)
     }

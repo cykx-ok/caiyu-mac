@@ -101,7 +101,7 @@ struct PondWidget: View {
         let leader = today.counts.max { $0.value == $1.value ? $0.key > $1.key : $0.value < $1.value }?.key
         return HStack(spacing: 13) {
             ZStack {
-                PondScene(light: model.light, stage: log.stage, companions: [], paused: reduced)
+                KeyboardLogMotif(model: model, compact: true)
                     .frame(width: 72, height: 54)
                     .background(model.mint.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
             }
@@ -134,7 +134,7 @@ struct PondWidget: View {
                     Spacer(minLength: 2)
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("今日键盘记录 \(today.total) 次，等级 \(log.stage + 1)")
+                .accessibilityLabel("今日键盘记录 \(today.total) 次，阶段 \(log.stage + 1)")
                 HStack(alignment: .bottom, spacing: 2) {
                     ForEach(today.hours.indices, id: \.self) { hour in
                         let count = today.hours[hour]

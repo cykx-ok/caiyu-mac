@@ -72,7 +72,7 @@ enum PondWorkstationCheck {
         var log = PondLog()
         log.add(49, at: date)
         let first = Pond.unlockFeedback(log, excludingAchievements: [], excludingSpecies: [])
-        precondition(first == ["成就 · 初次下水", "收藏 · 泡泡鱼苗"])
+        precondition(first == ["成就 · 初次敲击", "里程碑 · 首次记录"])
         precondition(Pond.unlockFeedback(log, excludingAchievements: ["first"], excludingSpecies: ["fry"]).isEmpty)
         let decoded = try! JSONDecoder().decode(PondLog.self, from: JSONEncoder().encode(log))
         precondition(decoded.lifetime == log.lifetime && decoded.career.keys == [49: 1])

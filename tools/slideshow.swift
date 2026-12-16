@@ -20,14 +20,14 @@ let general: [Slide] = [
     Slide(file: "day-2.png", caption: "组件 · 五张桌面卡片", width: 520),
     Slide(file: "day-widget-resource.png", caption: "系统资源卡片", width: 468),
     Slide(file: "day-widget-network.png", caption: "网络卡片 · 实时上下行", width: 468),
-    Slide(file: "day-widget-battery.png", caption: "电池卡片 · 净功率与适配器功率", width: 468),
+    Slide(file: "day-widget-battery.png", caption: "电池卡片 · 净功率与电源适配器", width: 468),
     Slide(file: "day-widget-screen.png", caption: "屏幕卡片 · 亮度与刷新率", width: 468),
     Slide(file: "day-widget-clock.png", caption: "桌面时钟 · 问候与今日进度", width: 468),
     Slide(file: "day-1.png", caption: "硬件 · 内核、负载与逐核状态", width: 520),
     Slide(file: "day-4.png", caption: "温度 · 机内传感器", width: 520),
     Slide(file: "night-2.png", caption: "键盘记录 · 深海主题", width: 520),
     Slide(file: "day-7.png", caption: "热力图 · Mac / Windows 键盘布局", width: 520),
-    Slide(file: "day-9.png", caption: "图鉴 · 14 种鱼", width: 520),
+    Slide(file: "day-9.png", caption: "里程碑 · 键帽式记录", width: 520),
 ]
 let slides: [Slide]
 switch CommandLine.arguments.dropFirst(3).first {
@@ -37,7 +37,7 @@ case "pond":
         Slide(file: "day-7.png", caption: "Mac 键盘 · 查看各键分布", width: 520),
         Slide(file: "night-11.png", caption: "Windows 布局 · 切换修饰键", width: 520),
         Slide(file: "day-8.png", caption: "成就 · 自然解锁", width: 520),
-        Slide(file: "night-9.png", caption: "图鉴 · 收藏海洋伙伴", width: 520),
+        Slide(file: "night-9.png", caption: "里程碑 · 键位与累计记录", width: 520),
         Slide(file: "day-10.png", caption: "周报 · 回看近七天", width: 520),
         Slide(file: "report-night.png", caption: "导出周报 · 分享统计摘要", width: 530),
     ]
@@ -57,14 +57,16 @@ case "current":
         Slide(file: "sea-hardware-screen.png", caption: "屏幕 · 实时帧率与亮度时间流", width: 500),
         Slide(file: "sea-hardware-clicks.png", caption: "点击 · 今日、会话与近 7 天左右键", width: 500),
         Slide(file: "sea-battery.png", caption: "电池 · 健康度、净功率与预计时间", width: 500),
+        Slide(file: "sea-battery-plugged.png", caption: "电池 · 插电时电源适配器怎么读", width: 500),
         Slide(file: "sea-lab-wifi.png", caption: "实验室 · Wi‑Fi 测点与距离粗估", width: 500),
         Slide(file: "sea-lab-windows.png", caption: "实验室 · 窗口标签管理", width: 500),
         Slide(file: "sea-lab-screenshot.png", caption: "实验室 · 截图钉桌面与本机 OCR", width: 500),
         Slide(file: "sea-widgets-center.png", caption: "组件中心 · 原生预览与探索模板", width: 500),
-        Slide(file: "sea-widget-battery.png", caption: "电池卡片 · 电池净功率 / 适配器功率", width: 468),
+        Slide(file: "sea-widget-battery.png", caption: "电池卡片 · 净功率 / 电源适配器", width: 468),
         Slide(file: "sea-insights.png", caption: "活动 · 活跃时段与开屏次数", width: 500),
         Slide(file: "sea-276-heatmap.png", caption: "键盘热力图 · 窄屏 Mac 布局", width: 470),
-        Slide(file: "sea-356-overview.png", caption: "键盘记录 · 累计成长与今日统计", width: 470),
+        Slide(file: "sea-356-overview.png", caption: "键盘记录 · 阶段与今日统计", width: 470),
+        Slide(file: "sea-356-collection.png", caption: "里程碑 · 键帽式记录与解锁", width: 470),
     ]
 default: slides = general
 }

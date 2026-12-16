@@ -18,7 +18,7 @@ enum WidgetKind: String, CaseIterable, Codable, Hashable {
         switch self {
         case .resources: return "CPU、内存、磁盘占用与负载提示"
         case .network: return "实时上下行网速与近 2 分钟趋势"
-        case .battery: return "电量、电池净功率与适配器功率"
+        case .battery: return "电量、电池净功率与充电器额定功率"
         case .screen: return "屏幕亮度、刷新率与今日活跃时长"
         case .clock: return "大号时间、日期问候与今日进度"
         }

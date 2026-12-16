@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 小面积的星海签名；键盘记录页保留一条轻游小鱼，桌面不再展开独立鱼缸。固定文字不随水纹移动。
+/// 品牌星海插画（仅诊断/品牌展示）；键盘记录与桌面卡改用中性键帽图案，不再使用小鱼。固定文字不随水纹移动。
 struct PondScene: View {
     let light: Bool
     let stage: Int

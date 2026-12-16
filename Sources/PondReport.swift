@@ -216,7 +216,7 @@ private struct PondReportDetails: View {
             }
             section("自然使用") {
                 row("有记录的自然日", "\(snapshot.recordedDays) / 7 天")
-                note("休息日不影响等级；成长和鱼种只按累计记录解锁。")
+                note("休息日不影响等级；阶段和里程碑只按累计记录解锁。")
             }
         }
     }

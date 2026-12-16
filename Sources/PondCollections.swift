@@ -316,7 +316,7 @@ private struct PondAchievementPage: View {
     }
 }
 
-// MARK: - 图鉴
+// MARK: - 里程碑
 
 private struct PondSpeciesPage: View {
     let palette: PondCollectionPalette
@@ -333,17 +333,17 @@ private struct PondSpeciesPage: View {
         let selection = PondCollectionData.visibleSelection(selected, in: visible)
 
         PondCollectionPage(palette: palette) {
-            PondCollectionHeader(palette: palette, title: "图鉴", status: "已收藏", count: unlocked, total: entries.count)
-            PondCollectionFilters(palette: palette, unlocked: "已收藏", selection: $filter, focus: $focus)
+            PondCollectionHeader(palette: palette, title: "里程碑", status: "已解锁", count: unlocked, total: entries.count)
+            PondCollectionFilters(palette: palette, unlocked: "已解锁", selection: $filter, focus: $focus)
 
             if visible.isEmpty {
                 PondCollectionEmpty(
                     palette: palette,
-                    title: filter == .unlocked ? "还没有收藏的鱼种" : "没有待解锁的鱼种",
-                    message: filter == .unlocked ? "切到「待解锁」查看鱼种的解锁条件。" : "切到「已收藏」回看解锁时间。"
+                    title: filter == .unlocked ? "还没有解锁的里程碑" : "没有待解锁的里程碑",
+                    message: filter == .unlocked ? "切到「待解锁」查看解锁条件。" : "切到「已解锁」回看解锁时间。"
                 )
             } else {
-                Text("选择鱼种查看条件，再选一次收起。")
+                Text("选择一个里程碑查看条件，再选一次收起。")
                     .font(.caption).foregroundColor(palette.muted)
                 PondSpeciesShelf {
                     ForEach(visible) { entry in
@@ -377,16 +377,24 @@ private struct PondSpeciesPage: View {
             focus = .species(item.id)
             selected = isSelected ? nil : item.id
         } label: {
+            let tint = Color(hex: palette.light ? item.light : item.dark)
             VStack(spacing: 4) {
-                FishGlyph(kind: item.kind, skin: Color(hex: palette.light ? item.light : item.dark),
-                          fin: Color(hex: item.fin), size: 43, spots: item.spots)
+                Text(item.badge)
+                    .font(.system(size: item.badge.count >= 3 ? 10.5 : 14, weight: .bold, design: .rounded))
+                    .foregroundColor(tint)
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                    .frame(width: 43, height: 43)
+                    .background(tint.opacity(palette.light ? 0.12 : 0.17),
+                                in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(tint.opacity(0.34), lineWidth: 1))
                     .saturation(unlocked ? 1 : 0.18)
                     .opacity(unlocked ? 1 : 0.68)
                     .accessibilityHidden(true)
                 Text(item.name).font(.system(size: 13, weight: .semibold))
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(unlocked ? "已收藏" : "待解锁")
+                Text(unlocked ? "已解锁" : "待解锁")
                     .font(.caption2.weight(.medium)).foregroundColor(unlocked ? palette.mint : palette.muted)
             }
             .padding(.horizontal, 5)
@@ -396,7 +404,7 @@ private struct PondSpeciesPage: View {
         .buttonStyle(PondCollectionButtonStyle(palette: palette, selected: isSelected, focused: focus == .species(item.id)))
         .focused($focus, equals: .species(item.id))
         .accessibilityLabel(Text(item.name))
-        .accessibilityValue(Text("\(unlocked ? "已收藏" : "待解锁")，\(isSelected ? "详情已展开" : "详情已收起")"))
+        .accessibilityValue(Text("\(unlocked ? "已解锁" : "待解锁")，\(isSelected ? "详情已展开" : "详情已收起")"))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityHint(Text(isSelected ? "收起详情" : "显示解锁条件与进度"))
     }
@@ -424,7 +432,7 @@ private struct PondSpeciesDetailSlot: LayoutValueKey {
     static let defaultValue = false
 }
 
-/// 详情跨整行，紧跟所选鱼种所在行；不需要知道或驱动外层滚动位置。
+/// 详情跨整行，紧跟所选里程碑所在行；不需要知道或驱动外层滚动位置。
 private struct PondSpeciesShelf: Layout {
     private let spacing: CGFloat = 6
     private let minimumTileWidth: CGFloat = 80
@@ -458,7 +466,7 @@ private struct PondSpeciesShelf: Layout {
                 result[index] = CGRect(x: CGFloat(column) * (tileWidth + spacing), y: y, width: tileWidth, height: height)
             }
             y += height + spacing
-            // 详情在源顺序里紧跟其鱼种按钮，VoiceOver 无须遍历完整个网格。
+            // 详情在源顺序里紧跟其里程碑按钮，VoiceOver 无须遍历完整个网格。
             if let detailIndex, row.contains(detailIndex - 1) {
                 let height = subviews[detailIndex].sizeThatFits(.init(width: width, height: nil)).height
                 result[detailIndex] = CGRect(x: 0, y: y, width: width, height: height)
@@ -673,8 +681,8 @@ struct PondCollections_Previews: PreviewProvider {
         Group {
             PondCollectionsPreview(light: false, width: 276, showsSpecies: false).previewDisplayName("深海 · 成就 · 276 pt")
             PondCollectionsPreview(light: true, width: 356, showsSpecies: false).previewDisplayName("日间 · 成就 · 356 pt")
-            PondCollectionsPreview(light: false, width: 356, showsSpecies: true).previewDisplayName("深海 · 图鉴 · 356 pt")
-            PondCollectionsPreview(light: true, width: 276, showsSpecies: true).previewDisplayName("日间 · 图鉴 · 276 pt")
+            PondCollectionsPreview(light: false, width: 356, showsSpecies: true).previewDisplayName("深海 · 里程碑 · 356 pt")
+            PondCollectionsPreview(light: true, width: 276, showsSpecies: true).previewDisplayName("日间 · 里程碑 · 276 pt")
         }
     }
 }

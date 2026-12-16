@@ -134,10 +134,11 @@ struct BatteryCard: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("适配器功率").font(.system(size: 10, weight: .medium)).foregroundColor(model.muted)
-                    Text(model.battery.adapter.map { "\($0) W" } ?? "—").font(.system(size: 19, weight: .bold, design: .rounded))
-                        .foregroundColor(model.apricot).monospacedDigit().lineLimit(1)
-                    Text(model.battery.adapter == nil ? "未报告适配器" : "额定功率，非实时输入").font(.system(size: 9.5)).foregroundColor(model.muted)
+                    Text("电源适配器").font(.system(size: 10, weight: .medium)).foregroundColor(model.muted)
+                    Text(model.battery.adapterHeadline).font(.system(size: 19, weight: .bold, design: .rounded))
+                        .foregroundColor(model.battery.adapter == nil ? model.muted : model.apricot).monospacedDigit().lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Text(model.battery.adapterSubheadline).font(.system(size: 9.5)).foregroundColor(model.muted)
                         .lineLimit(1).minimumScaleFactor(0.8)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -156,7 +157,7 @@ struct BatteryCard: View {
         .environment(\.colorScheme, model.light ? .light : .dark)
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("电池，电量 \(chargeText)，\(stateText)，电池净功率 \(model.battery.powerText)，适配器功率 \(model.battery.adapter.map { "\($0) 瓦" } ?? "未连接")")
+        .accessibilityLabel("电池，电量 \(chargeText)，\(stateText)，电池净功率 \(model.battery.powerText)，电源适配器 \(model.battery.adapterHeadline)")
     }
 }
 

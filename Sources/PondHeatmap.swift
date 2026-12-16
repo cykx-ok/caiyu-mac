@@ -68,8 +68,8 @@ struct PondHeatmap: View {
                 .font(.caption).monospacedDigit().foregroundColor(model.muted)
                 .fixedSize(horizontal: false, vertical: true)
             if scope == .lifetime && log.lifetime != snapshot.total {
-                Text(snapshot.total == 0 ? "旧存档只有累计成长总数，没有键位明细。" :
-                        "此处只用现有键位明细，不等同于累计成长总数。")
+                Text(snapshot.total == 0 ? "旧存档只有累计总数，没有键位明细。" :
+                        "此处只用现有键位明细，不等同于累计总数。")
                     .font(.caption2).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
             }
         }

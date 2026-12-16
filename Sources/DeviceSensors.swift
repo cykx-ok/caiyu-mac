@@ -37,6 +37,40 @@ struct BatteryReading: Equatable {
         }
         return "未报告适配器"
     }
+    /// 顶部卡片用：未接电源时不再显示破折号，而是直接说明供电状态。
+    var adapterHeadline: String {
+        if let adapter { return "\(adapter) W" }
+        return external == true ? "已接电源" : "未接电源"
+    }
+    var adapterSubheadline: String {
+        if adapter != nil { return "额定功率 · 非实时耗电" }
+        return external == true ? "系统未报告瓦数" : "当前由电池供电"
+    }
+    /// 把协商档位的原始电压/电流也写出来，说明瓦数是怎么来的。
+    var adapterNegotiatedDetail: String? {
+        guard let negotiated = adapterNegotiatedWatts, let adapterVoltage, let adapterCurrent else { return nil }
+        let volts = Self.trimmed(Double(adapterVoltage) / 1_000, digits: 2)
+        let amps = Self.trimmed(Double(adapterCurrent) / 1_000, digits: 2)
+        return "约 \(Self.trimmed(negotiated, digits: 1)) W（\(volts) V × \(amps) A）"
+    }
+    var powerExplanation: String {
+        if let adapter {
+            if let detail = adapterNegotiatedDetail {
+                return "适配器 \(adapter) W 是充电器标称功率；\(detail) 是电压 × 电流算出的协商档位上限，只说明最多能供多少，不是此刻实际耗电。"
+            }
+            return "适配器 \(adapter) W 是充电器标称功率，只说明最多能供多少，不是此刻实际耗电。"
+        }
+        return external == true ? "已接电源，但系统没有报告充电器瓦数。" : "当前未接电源适配器，电脑由电池供电。"
+    }
+    var estimateSourceText: String {
+        if let minutes, minutes > 0 { return "系统剩余时间估算" }
+        return "按容量与电流粗估"
+    }
+    private static func trimmed(_ value: Double, digits: Int) -> String {
+        var text = String(format: "%.\(digits)f", value)
+        while text.contains(".") && (text.hasSuffix("0") || text.hasSuffix(".")) { text.removeLast() }
+        return text
+    }
     var healthPercent: Int? {
         guard let capacity, let design, capacity > 0, design > 0 else { return nil }
         let ratio = Double(capacity) / Double(design)

@@ -112,7 +112,7 @@ struct SettingsView: View {
                 section("桌面小组件") {
                     settingRow("waveform.path.ecg", "系统资源", "CPU、内存、磁盘占用与负载提示", isOn: model.binding(for: .resources))
                     settingRow("network", "网络", "实时上下行网速与近 2 分钟趋势", isOn: model.binding(for: .network))
-                    settingRow("battery.75", "电池", "电量、电池净功率与适配器功率", isOn: model.binding(for: .battery))
+                    settingRow("battery.75", "电池", "电量、电池净功率与充电器额定功率", isOn: model.binding(for: .battery))
                     settingRow("display", "屏幕", "亮度、刷新率与今日活跃时长", isOn: model.binding(for: .screen))
                     settingRow("clock", "时钟", "大号时间、日期问候与今日进度", isOn: model.binding(for: .clock))
                     Text("更细的卡片选项、原生预览和模板在「组件」页管理；键盘统计只在键盘记录页。")

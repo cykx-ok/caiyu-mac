@@ -84,8 +84,8 @@ struct PondLog: Codable {
     var career = Career()
 
     static let milestones = [0, 50, 200, 600, 1500, 3500, 7000, 14000, 28000, 50000]
-    static let titles = ["泡泡鱼苗", "薄荷小鱼", "珊瑚探险家", "追浪飞鱼", "星光领航员", "深海旅鱼", "月光鲸", "星海守护鲸", "极光鲸", "星海漫游鲸"]
-    static let zones = ["浅滩", "珊瑚礁", "海草林", "月光带", "星海"]
+    static let titles = ["初识键盘", "轻量输入", "渐入状态", "稳定输出", "熟练输入", "高频记录", "深度专注", "输入达人", "键盘行家", "万次记录"]
+    static let zones = ["起步", "稳定", "熟练", "高频", "长期"]
 
     var stage: Int { Self.milestones.lastIndex { lifetime >= $0 } ?? 0 }
     var next: Int? { Self.milestones.dropFirst(stage + 1).first }
@@ -225,7 +225,7 @@ struct PondLog: Codable {
         return result
     }
 
-    /// 演示与诊断用的模拟记录：三天、夜间也有敲击、带组合键，足以点亮大部分成就和鱼种。
+    /// 演示与诊断用的模拟记录：三天、夜间也有敲击、带组合键，足以点亮大部分成就和里程碑。
     static func sample(now: Date = Date()) -> PondLog {
         var sample = PondLog()
         for offset in -2...0 {
@@ -411,46 +411,69 @@ extension PondLog {
 
 extension Achievement {
     static let all: [Achievement] = [
-        Achievement(id: "first", title: "初次下水", detail: "累计敲击 1 次", icon: "drop.fill", goal: 1) { $0.lifetime },
-        Achievement(id: "hundred", title: "百发百中", detail: "累计敲击 100 次", icon: "sparkles", goal: 100) { $0.lifetime },
+        Achievement(id: "first", title: "初次敲击", detail: "累计敲击 1 次", icon: "keyboard", goal: 1) { $0.lifetime },
+        Achievement(id: "hundred", title: "百次记录", detail: "累计敲击 100 次", icon: "sparkles", goal: 100) { $0.lifetime },
         Achievement(id: "thousand", title: "千锤百炼", detail: "累计敲击 1,000 次", icon: "flame.fill", goal: 1000) { $0.lifetime },
         Achievement(id: "tenk", title: "万次敲击", detail: "累计敲击 10,000 次", icon: "star.fill", goal: 10000) { $0.lifetime },
-        Achievement(id: "hundredk", title: "潮汐来信", detail: "累计敲击 25,000 次", icon: "envelope.badge", goal: 25000) { $0.lifetime },
-        Achievement(id: "million", title: "星海漫游", detail: "累计敲击 50,000 次", icon: "crown.fill", goal: 50000) { $0.lifetime },
+        Achievement(id: "hundredk", title: "两万五千次", detail: "累计敲击 25,000 次", icon: "envelope.badge", goal: 25000) { $0.lifetime },
+        Achievement(id: "million", title: "五万次记录", detail: "累计敲击 50,000 次", icon: "crown.fill", goal: 50000) { $0.lifetime },
         Achievement(id: "shortcuts", title: "顺手的捷径", detail: "⌘⌥⌃ 组合键累计 100 次", icon: "bolt.fill", goal: 100) { $0.career.shortcuts },
-        Achievement(id: "letters", title: "字母漂流瓶", detail: "字母键累计 500 次", icon: "textformat.abc", goal: 500) { $0.letters },
-        Achievement(id: "digits", title: "数字贝壳", detail: "数字键累计 50 次", icon: "number", goal: 50) { $0.digits },
-        Achievement(id: "enter", title: "换一行海风", detail: "回车累计 100 次", icon: "arrow.turn.down.right", goal: 100) { $0.enters },
+        Achievement(id: "letters", title: "字母键达人", detail: "字母键累计 500 次", icon: "textformat.abc", goal: 500) { $0.letters },
+        Achievement(id: "digits", title: "数字键达人", detail: "数字键累计 50 次", icon: "number", goal: 50) { $0.digits },
+        Achievement(id: "enter", title: "回车熟练", detail: "回车累计 100 次", icon: "arrow.turn.down.right", goal: 100) { $0.enters },
         Achievement(id: "erase", title: "轻轻修整", detail: "删除键累计 100 次", icon: "eraser.fill", goal: 100) { $0.deletes },
-        Achievement(id: "arrows", title: "顺流而游", detail: "方向键累计 100 次", icon: "location.north.line", goal: 100) { $0.arrows },
+        Achievement(id: "arrows", title: "方向掌控", detail: "方向键累计 100 次", icon: "location.north.line", goal: 100) { $0.arrows },
         Achievement(id: "allkey", title: "键盘小地图", detail: "累计用过 30 个不同键位", icon: "keyboard", goal: 30) { $0.distinctKeys },
-        Achievement(id: "lagoon", title: "一片新海域", detail: "累计敲击 3,000 次", icon: "water.waves", goal: 3000) { $0.lifetime },
-        Achievement(id: "zones", title: "双侧潮汐", detail: "左、右键区各累计 100 次", icon: "arrow.left.and.right", goal: 100) {
+        Achievement(id: "lagoon", title: "三千次记录", detail: "累计敲击 3,000 次", icon: "water.waves", goal: 3000) { $0.lifetime },
+        Achievement(id: "zones", title: "左右均衡", detail: "左、右键区各累计 100 次", icon: "arrow.left.and.right", goal: 100) {
             min($0.career.keys.reduce(0) { $0 + (Pond.keyZone($1.key) == .left ? $1.value : 0) },
                 $0.career.keys.reduce(0) { $0 + (Pond.keyZone($1.key) == .right ? $1.value : 0) })
         },
-        Achievement(id: "voyage", title: "小小航程", detail: "累计敲击 500 次", icon: "sailboat.fill", goal: 500) { $0.lifetime },
-        Achievement(id: "symbols", title: "符号珊瑚", detail: "符号键累计 50 次", icon: "curlybraces", goal: 50) { $0.symbols },
+        Achievement(id: "voyage", title: "五百次记录", detail: "累计敲击 500 次", icon: "chart.bar.fill", goal: 500) { $0.lifetime },
+        Achievement(id: "symbols", title: "符号键达人", detail: "符号键累计 50 次", icon: "curlybraces", goal: 50) { $0.symbols },
     ]
 }
 
 extension Species {
     static let all: [Species] = [
-        Species(id: "fry", name: "泡泡鱼苗", hint: "记录到第一次有效敲击", kind: .fish, dark: 0x9EF6D7, light: 0x4BD2B8, fin: 0x62BDD9, goal: 1) { $0.lifetime },
-        Species(id: "space", name: "空格鳐", hint: "空格累计 200 次", kind: .ray, dark: 0x9EF6D7, light: 0x3FC4B0, fin: 0x62BDD9, goal: 200) { $0.career.keys[49] ?? 0 },
-        Species(id: "enter", name: "回车旗鱼", hint: "回车累计 150 次", kind: .swordfish, dark: 0x91B6FF, light: 0x4164AD, fin: 0x62BDD9, goal: 150) { $0.enters },
-        Species(id: "erase", name: "退格龟", hint: "删除累计 150 次", kind: .turtle, dark: 0x8FE3A3, light: 0x3FA98F, fin: 0x62BDD9, goal: 150) { $0.deletes },
-        Species(id: "shortcut", name: "快捷飞鱼", hint: "组合键累计 150 次", kind: .fish, dark: 0xFFBF8E, light: 0xED905E, fin: 0xF08A5B, spots: true, goal: 150) { $0.career.shortcuts },
-        Species(id: "jelly", name: "星灯水母", hint: "累计敲击 2,000 次", kind: .jelly, dark: 0xC9B6FF, light: 0x8E7BD6, fin: 0x9EF6D7, goal: 2000) { $0.lifetime },
-        Species(id: "clown", name: "杏桃小丑鱼", hint: "字母键累计 800 次", kind: .fish, dark: 0xFFB199, light: 0xE8785B, fin: 0xFFBF8E, spots: true, goal: 800) { $0.letters },
-        Species(id: "arrow", name: "方向箭鱼", hint: "方向键累计 150 次", kind: .swordfish, dark: 0xBDEBFF, light: 0x318AB4, fin: 0x62BDD9, goal: 150) { $0.arrows },
-        Species(id: "digit", name: "数字海马", hint: "数字键累计 100 次", kind: .seahorse, dark: 0xF7D77A, light: 0xC99A2E, fin: 0xE0B85A, spots: true, goal: 100) { $0.digits },
-        Species(id: "symbol", name: "符号刺豚", hint: "符号键累计 100 次", kind: .puffer, dark: 0xF4B6C8, light: 0xC96A8A, fin: 0xFF9FB8, spots: true, goal: 100) { $0.symbols },
-        Species(id: "lantern", name: "灯笼鱼", hint: "累计敲击 5,000 次", kind: .angler, dark: 0xA6F0C8, light: 0x2E9C86, fin: 0x4BD2B8, goal: 5000) { $0.lifetime },
-        Species(id: "allkey", name: "键盘章鱼", hint: "累计用过 35 个不同键位", kind: .octopus, dark: 0xF4B6C8, light: 0xC96A8A, fin: 0xFF9FB8, goal: 35) { $0.distinctKeys },
-        Species(id: "dolphin", name: "逐浪海豚", hint: "累计敲击 8,000 次", kind: .dolphin, dark: 0x9CD3FF, light: 0x5FA8E8, fin: 0x62BDD9, goal: 8000) { $0.lifetime },
-        Species(id: "million", name: "星海漫游鲸", hint: "累计 50,000 次", kind: .whale, dark: 0xDCE2F7, light: 0x9EF6D7, fin: 0x9EF6D7, goal: 50000) { $0.lifetime },
+        Species(id: "fry", name: "首次记录", hint: "记录到第一次有效敲击", kind: .fish, dark: 0x9EF6D7, light: 0x4BD2B8, fin: 0x62BDD9, goal: 1) { $0.lifetime },
+        Species(id: "space", name: "空格键", hint: "空格累计 200 次", kind: .ray, dark: 0x9EF6D7, light: 0x3FC4B0, fin: 0x62BDD9, goal: 200) { $0.career.keys[49] ?? 0 },
+        Species(id: "enter", name: "回车键", hint: "回车累计 150 次", kind: .swordfish, dark: 0x91B6FF, light: 0x4164AD, fin: 0x62BDD9, goal: 150) { $0.enters },
+        Species(id: "erase", name: "删除键", hint: "删除累计 150 次", kind: .turtle, dark: 0x8FE3A3, light: 0x3FA98F, fin: 0x62BDD9, goal: 150) { $0.deletes },
+        Species(id: "shortcut", name: "组合键", hint: "组合键累计 150 次", kind: .fish, dark: 0xFFBF8E, light: 0xED905E, fin: 0xF08A5B, spots: true, goal: 150) { $0.career.shortcuts },
+        Species(id: "jelly", name: "2,000 次", hint: "累计敲击 2,000 次", kind: .jelly, dark: 0xC9B6FF, light: 0x8E7BD6, fin: 0x9EF6D7, goal: 2000) { $0.lifetime },
+        Species(id: "clown", name: "字母键", hint: "字母键累计 800 次", kind: .fish, dark: 0xFFB199, light: 0xE8785B, fin: 0xFFBF8E, spots: true, goal: 800) { $0.letters },
+        Species(id: "arrow", name: "方向键", hint: "方向键累计 150 次", kind: .swordfish, dark: 0xBDEBFF, light: 0x318AB4, fin: 0x62BDD9, goal: 150) { $0.arrows },
+        Species(id: "digit", name: "数字键", hint: "数字键累计 100 次", kind: .seahorse, dark: 0xF7D77A, light: 0xC99A2E, fin: 0xE0B85A, spots: true, goal: 100) { $0.digits },
+        Species(id: "symbol", name: "符号键", hint: "符号键累计 100 次", kind: .puffer, dark: 0xF4B6C8, light: 0xC96A8A, fin: 0xFF9FB8, spots: true, goal: 100) { $0.symbols },
+        Species(id: "lantern", name: "5,000 次", hint: "累计敲击 5,000 次", kind: .angler, dark: 0xA6F0C8, light: 0x2E9C86, fin: 0x4BD2B8, goal: 5000) { $0.lifetime },
+        Species(id: "allkey", name: "全键位", hint: "累计用过 35 个不同键位", kind: .octopus, dark: 0xF4B6C8, light: 0xC96A8A, fin: 0xFF9FB8, goal: 35) { $0.distinctKeys },
+        Species(id: "dolphin", name: "8,000 次", hint: "累计敲击 8,000 次", kind: .dolphin, dark: 0x9CD3FF, light: 0x5FA8E8, fin: 0x62BDD9, goal: 8000) { $0.lifetime },
+        Species(id: "million", name: "50,000 次", hint: "累计 50,000 次", kind: .whale, dark: 0xDCE2F7, light: 0x9EF6D7, fin: 0x9EF6D7, goal: 50000) { $0.lifetime },
     ]
+}
+
+extension Species {
+    /// 键帽式徽标，替代原来的鱼形插画。
+    var badge: String {
+        switch id {
+        case "fry": return "A"
+        case "space": return "␣"
+        case "enter": return "↵"
+        case "erase": return "⌫"
+        case "shortcut": return "⌘"
+        case "jelly": return "2k"
+        case "clown": return "abc"
+        case "arrow": return "↑"
+        case "digit": return "123"
+        case "symbol": return "{}"
+        case "lantern": return "5k"
+        case "allkey": return "全键"
+        case "dolphin": return "8k"
+        case "million": return "50k"
+        default: return "·"
+        }
+    }
 }
 
 /// A listen-only session tap keeps counting while Caiyu is in the background.
@@ -477,6 +500,7 @@ final class Pond: ObservableObject {
     private var workspaceObservers: [NSObjectProtocol] = []
     private var activationObserver: NSObjectProtocol?
     private var dirty = false
+    private var pendingStart = false
     private var today = Calendar.current.startOfDay(for: Date())
     @Published private(set) var log = PondLog()
     @Published private(set) var enabled = false
@@ -636,8 +660,11 @@ final class Pond: ObservableObject {
     func start() {
         guard !enabled, defaults != nil, storageIssue == nil else { return }
         if !CGPreflightListenEventAccess() {
-            guard CGRequestListenEventAccess() else { needsPermission = true; return }
+            pendingStart = true
+            needsPermission = true
+            guard CGRequestListenEventAccess() else { return }
         }
+        pendingStart = false
         guard armTap() else { needsPermission = true; return }
         needsPermission = false
         enabled = true
@@ -646,6 +673,7 @@ final class Pond: ObservableObject {
 
     func pause() {
         if enabled { wasPaused = true }
+        pendingStart = false
         enabled = false
         needsPermission = false
         defaults?.set(false, forKey: Self.autoKey)
@@ -653,19 +681,37 @@ final class Pond: ObservableObject {
         save()
     }
 
-    /// 睡眠唤醒、会话切换或从系统设置返回时检查权限和 tap，不弹系统授权。
+    /// 用户从系统设置或权限向导返回后调用：只读预检，授权到位时续上之前请求的统计。
+    func refreshPermissionState() { refreshAfterSystemEvent() }
+
+    /// 睡眠唤醒、会话切换、权限变化或从系统设置返回时检查权限和 tap，不弹系统授权。
     private func refreshAfterSystemEvent() {
         guard defaults != nil, storageIssue == nil else { return }
+        let allowed = CGPreflightListenEventAccess()
+        guard allowed else {
+            if enabled { enabled = false; stopTap() }
+            if pendingStart || defaults?.bool(forKey: Self.autoKey) == true || needsPermission {
+                needsPermission = true
+            }
+            return
+        }
         if enabled {
             if let tap {
                 if !CGEvent.tapIsEnabled(tap: tap) { CGEvent.tapEnable(tap: tap, enable: true) }
-            } else if CGPreflightListenEventAccess() {
-                if !armTap() { enabled = false; needsPermission = true }
+            } else if !armTap() { enabled = false; needsPermission = true }
+            return
+        }
+        if pendingStart || defaults?.bool(forKey: Self.autoKey) == true {
+            guard armTap() else { needsPermission = true; return }
+            if pendingStart {
+                pendingStart = false
+                defaults?.set(true, forKey: Self.autoKey)
             }
-        } else if defaults?.bool(forKey: Self.autoKey) == true, CGPreflightListenEventAccess() {
-            _ = armTap()
-            enabled = tap != nil
-            needsPermission = !enabled
+            enabled = true
+            needsPermission = false
+        } else if needsPermission {
+            // 用户已在系统设置里开启权限：清掉过期提醒，统计仍由用户点「开启统计」启动。
+            needsPermission = false
         }
     }
 
@@ -721,11 +767,10 @@ final class Pond: ObservableObject {
                             secureInput: Bool = false) -> (code: Int, shortcut: Bool)? {
         guard !secureInput, (0...Int(UInt16.max)).contains(code) else { return nil }
         if flagsChanged {
-            if code == 57 {
-                guard flags.contains(.maskAlphaShift) else { return nil }
-            } else {
+            if code != 57 {
                 guard let mask = modifierFlag(for: code), flags.contains(mask) else { return nil }
             }
+            // Caps Lock 的 flagsChanged 只在每次按下时触发；按下和关闭各算一次。
             return (code, false)
         }
         guard !isRepeat else { return nil }
@@ -757,8 +802,8 @@ final class Pond: ObservableObject {
 
     static func unlockFeedback(_ log: PondLog, excludingAchievements achievements: Set<String>, excludingSpecies species: Set<String>) -> [String] {
         let badges = Achievement.all.filter { log.career.achievements[$0.id] != nil && !achievements.contains($0.id) }
-        let fish = Species.all.filter { log.career.species[$0.id] != nil && !species.contains($0.id) }
-        return badges.map { "成就 · \($0.title)" } + fish.map { "收藏 · \($0.name)" }
+        let milestones = Species.all.filter { log.career.species[$0.id] != nil && !species.contains($0.id) }
+        return badges.map { "成就 · \($0.title)" } + milestones.map { "里程碑 · \($0.name)" }
     }
 
     static let names: [Int: String] = {

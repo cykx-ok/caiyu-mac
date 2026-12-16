@@ -284,7 +284,7 @@ final class Monitor: ObservableObject {
     @Published var keyboardLayout: Int { didSet { if preferences != nil { Pond.windowsKeyboard = keyboardLayout == 1 } } }
     @Published var pondTab = 0
     @Published var pondRange = PondLog.Range.today.rawValue
-    /// 弹窗关闭时停止实时刷新；键盘记录页的鱼形统计仍由 Pond 在后台累计。
+    /// 弹窗关闭时停止实时刷新；键盘记录页的统计仍由 Pond 在后台累计。
     @Published var popoverVisible = false { didSet { syncNetworkMonitor(); syncUsageTimer() } }
     @Published var launchAtLogin: Bool
     @Published var settingsMessage = ""
@@ -297,6 +297,7 @@ final class Monitor: ObservableObject {
 
     func navigateToPond(todayHeatmap: Bool) {
         showOnboarding = false
+        pond.refreshPermissionState()
         page = AppPage.keyboard
         if todayHeatmap {
             pondTab = 1
@@ -334,6 +335,7 @@ final class Monitor: ObservableObject {
     func finishOnboarding() {
         showOnboarding = false
         permissions.stopMonitoring()
+        pond.refreshPermissionState()
         if preferences != nil, !UserDefaults.standard.bool(forKey: PermissionCenter.firstRunKey) {
             UserDefaults.standard.set(true, forKey: PermissionCenter.firstRunKey)
         }

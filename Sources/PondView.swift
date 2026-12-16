@@ -20,7 +20,7 @@ struct PondView: View {
     private var log: PondLog { showingSample ? sampleLog ?? PondLog() : pond.log }
     private var isSample: Bool { showingSample || (pond.isPreview && pond.log.lifetime > 0) }
 
-    private static let tabs = [("概览", 0), ("热力图", 1), ("成就", 2), ("图鉴", 3), ("报告", 4)]
+    private static let tabs = [("概览", 0), ("热力图", 1), ("成就", 2), ("里程碑", 3), ("报告", 4)]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -39,6 +39,9 @@ struct PondView: View {
         .onChange(of: model.pondRange) { _ in selectedHour = nil }
         .onReceive(model.openPond) { _ in
             if !pond.isPreview { showingSample = false }
+        }
+        .onAppear {
+            if !pond.isPreview { pond.refreshPermissionState() }
         }
     }
 
@@ -196,7 +199,7 @@ struct PondView: View {
                         .font(.caption.weight(.medium)).foregroundColor(model.muted)
                 }
                 Spacer(minLength: 0)
-                PondScene(light: model.light, stage: log.stage, companions: [], paused: !model.popoverVisible || reduced)
+                KeyboardLogMotif(model: model)
                     .frame(width: 91, height: 67)
                     .background(model.mint.opacity(model.light ? 0.07 : 0.08), in: RoundedRectangle(cornerRadius: 12))
                     .accessibilityHidden(true)
@@ -204,11 +207,11 @@ struct PondView: View {
             HStack(spacing: 5) {
                 summaryMetric("键位覆盖", value: "\(habits.distinct) 键")
                 summaryMetric("常见类别", value: habits.parts.filter { $0.count > 0 }.max(by: { $0.count < $1.count })?.name ?? "—")
-                summaryMetric("进化", value: "Lv.\(log.stage + 1)")
+                summaryMetric("阶段", value: "Lv.\(log.stage + 1)")
             }
             HStack(spacing: 7) {
                 CaiyuProgress(model: model, value: log.progress, total: 1, height: 4).accessibilityHidden(true)
-                Text(log.next.map { "距 Lv.\(log.stage + 2) \(($0 - log.lifetime).formatted())" } ?? "已满级")
+                Text(log.next.map { "距 Lv.\(log.stage + 2) 还差 \(($0 - log.lifetime).formatted())" } ?? "已达最高等级")
                     .font(.system(size: 9, weight: .medium)).foregroundColor(model.muted).fixedSize()
             }
             Button { tab = 1 } label: { Label("查看键盘热力图", systemImage: "keyboard") }
@@ -242,7 +245,7 @@ struct PondView: View {
         VStack(alignment: .leading, spacing: 5) {
             Label("这个范围暂无记录", systemImage: "chart.bar.xaxis").font(.subheadline.weight(.semibold))
             Text(pond.isPreview ? "当前显示空记录示例；可从试用选项恢复样本。" :
-                    pond.enabled ? "小鱼会随有效敲击成长。长按重复和系统安全输入不计。" :
+                    pond.enabled ? "有效敲击会累计成记录；长按重复和系统安全输入不计。" :
                     "没记录不等于没敲过。你可以先看示例，再决定是否授权统计。")
                 .font(.caption).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
             if !pond.isPreview && !showingSample {
@@ -333,6 +336,48 @@ struct PondView: View {
                 .font(.caption2).monospacedDigit().foregroundColor(model.muted).accessibilityHidden(true)
         }
         .caiyuCard(model, radius: 13, padding: 11, shadow: false)
+    }
+}
+
+/// 键盘记录与桌面卡上的中性键帽图案：不沿用已下线的鱼缸插画。
+struct KeyboardLogMotif: View {
+    @ObservedObject var model: Monitor
+    var compact = false
+
+    var body: some View {
+        GeometryReader { geometry in
+            let pad: CGFloat = compact ? 6 : 8
+            let gap: CGFloat = compact ? 3 : 4
+            let width = max(6, (geometry.size.width - pad * 2 - gap * 2) / 3)
+            let height = max(6, (geometry.size.height - pad * 2 - gap) / 2)
+            VStack(spacing: gap) {
+                HStack(spacing: gap) {
+                    keycap("⌘", width: width, height: height, accent: true)
+                    keycap("A", width: width, height: height)
+                    keycap("S", width: width, height: height)
+                }
+                HStack(spacing: gap) {
+                    keycap("⌥", width: width, height: height)
+                    keycap("空格", width: width, height: height)
+                    keycap("↵", width: width, height: height, accent: true)
+                }
+            }
+            .padding(pad)
+        }
+    }
+
+    private func keycap(_ text: String, width: CGFloat, height: CGFloat, accent: Bool = false) -> some View {
+        let radius = compact ? 4.0 : 5.0
+        return Text(text)
+            .font(.system(size: max(6.5, height * 0.44), weight: .semibold, design: .rounded))
+            .foregroundColor(accent ? model.mint : model.ink.opacity(0.76))
+            .lineLimit(1).minimumScaleFactor(0.55)
+            .frame(width: width, height: height)
+            .background(accent ? model.mint.opacity(model.light ? 0.14 : 0.17)
+                               : model.surface.opacity(model.light ? 0.9 : 0.76),
+                        in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .stroke(accent ? model.mint.opacity(0.38) : model.hairline, lineWidth: 1))
     }
 }
 
