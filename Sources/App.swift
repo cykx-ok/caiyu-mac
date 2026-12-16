@@ -87,12 +87,25 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
         } else {
             model.pond.resume()
         }
-        pageObserver = model.$page.receive(on: RunLoop.main).sink { [weak self] page in self?.resize(page) }
+        pageObserver = model.$page.combineLatest(model.$showOnboarding)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.resize(self.model.page)
+            }
         updateStatusItem()
         if model.pond.isPreview {
             if CommandLine.arguments.contains("--demo") { runDemo() }
         } else if CommandLine.arguments.contains("--open-insights") {
             model.navigateToInsights()
+            openWindowSoon(pond: false)
+        } else if CommandLine.arguments.contains("--open-onboarding") {
+            model.beginOnboarding()
+            openWindowSoon(pond: false)
+        } else if !UserDefaults.standard.bool(forKey: PermissionCenter.firstRunKey) {
+            UserDefaults.standard.set(true, forKey: PermissionCenter.firstRunKey)
+            UserDefaults.standard.set(true, forKey: "introduced")
+            model.beginOnboarding()
             openWindowSoon(pond: false)
         } else if !UserDefaults.standard.bool(forKey: "introduced") {
             UserDefaults.standard.set(true, forKey: "introduced")
@@ -213,7 +226,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
 
     func resize(_ page: Int) {
         guard popup.contentViewController != nil else { return }
-        popup.contentSize = Dashboard.size(for: page)
+        popup.contentSize = Dashboard.size(for: page, onboarding: model.showOnboarding)
     }
 
     @objc func toggle() {
@@ -244,6 +257,8 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.addItem(menuItem("打开菜鱼 Mac 小助手", #selector(openFromMenu), key: "o"))
+        menu.addItem(menuItem("新手设置与权限…", #selector(openOnboardingFromMenu), key: "g"))
+        menu.addItem(.separator())
         menu.addItem(menuItem("剪贴板历史", #selector(openClipboardFromMenu), key: "b"))
         menu.addItem(menuItem("键盘记录", #selector(openPondFromMenu), key: "p"))
         menu.addItem(menuItem("今日键盘热力图", #selector(openTodayHeatmap), key: "h"))
@@ -308,8 +323,10 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
             choose(name)
             precondition(popup.isShown && model.page == AppPage.activity && model.insightTab == tab)
         }
+        choose("新手设置与权限…")
+        precondition(popup.isShown && model.showOnboarding && model.permissions.step == 0)
         choose("剪贴板历史")
-        precondition(model.page == AppPage.clipboard)
+        precondition(model.page == AppPage.clipboard && !model.showOnboarding)
         choose("硬件与内核")
         precondition(popup.isShown && model.page == AppPage.hardware && model.hardwareTab == .kernel)
         choose("实验室")
@@ -318,7 +335,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
         precondition(!model.isWidgetOn(.resources))
         choose("系统资源")
         precondition(model.isWidgetOn(.resources))
-        print("Menu passed: stable status length, template → sampling → rates → template, popover, apps/network/today/hardware/lab, widgets and clipboard")
+        print("Menu passed: stable status length, template → sampling → rates → template, popover, onboarding/settings, apps/network/today/hardware/lab, widgets and clipboard")
     }
 
     private func menuItem(_ title: String, _ action: Selector, key: String) -> NSMenuItem {
@@ -335,7 +352,13 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
 
     @objc private func openFromMenu() { if !popup.isShown { togglePopup() } }
 
+    @objc private func openOnboardingFromMenu() {
+        model.beginOnboarding()
+        if !popup.isShown { togglePopup() }
+    }
+
     @objc private func openClipboardFromMenu() {
+        model.showOnboarding = false
         model.page = AppPage.clipboard
         model.openClipboard.send(())
         if !popup.isShown { togglePopup() }

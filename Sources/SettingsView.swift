@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct SettingsView: View {
     @ObservedObject var model: Monitor
     @ObservedObject private var pond: Pond
+    @ObservedObject private var permissions: PermissionCenter
     @State private var backupMessage = ""
     @State private var importing = false
     @State private var exportKind: SettingsExport = .pondBackup
@@ -16,6 +17,7 @@ struct SettingsView: View {
     init(model: Monitor) {
         self.model = model
         self.pond = model.pond
+        _permissions = ObservedObject(wrappedValue: model.permissions)
     }
 
     private var version: String {
@@ -25,6 +27,16 @@ struct SettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
+                section("新手设置与权限") {
+                    HStack(spacing: 8) {
+                        label("sparkles", "权限向导", "逐项检测输入监控、辅助功能、屏幕录制与通知")
+                        Spacer(minLength: 4)
+                        Button("打开向导") { model.beginOnboarding() }
+                            .buttonStyle(PondActionStyle(model: model, prominent: true))
+                    }
+                    Text("当前已授权 \(permissions.grantedCount) / \(SystemPermission.allCases.count) 项 · 全部可选，不授权也能使用核心功能；也可以点击右上角菜单栏图标 → 右键「新手设置与权限…」。")
+                        .font(.system(size: 11)).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
+                }
                 section("通用") {
                     HStack {
                         label("power", "开机自动启动", "登录后在菜单栏待命，不打开窗口")
@@ -157,7 +169,13 @@ struct SettingsView: View {
         } message: {
             Text("将永久删除本机全部应用与屏幕统计、工作标记、网络历史、实时曲线和受保护的活动原档。此操作不可撤销，请先另存需要的原档。键盘记录和已导出的文件不受影响。清除后按当前开关重新记录。")
         }
-        .onAppear { model.refreshLaunchAtLogin() }
+        .onAppear {
+            model.refreshLaunchAtLogin()
+            permissions.refresh()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            permissions.refresh()
+        }
         .fileExporter(isPresented: Binding(get: { exportDocument != nil }, set: { if !$0 { exportDocument = nil } }),
                       document: exportDocument,
                       contentType: exportKind.contentType,

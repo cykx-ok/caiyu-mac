@@ -13,22 +13,31 @@ A local-first Mac menu bar companion for hardware and kernel insight, keyboard a
 [![芯片](https://img.shields.io/badge/macOS-Apple%20%E8%8A%AF%E7%89%87%20%28M1%20%E5%8F%8A%E4%BB%A5%E5%90%8E%29-5b5bd6)](#下载)
 [![许可](https://img.shields.io/github/license/cykx-ok/caiyu-mac?color=168078)](LICENSE)
 
-**[下载 v0.7.0][dmg] · [ZIP][zip] · [从源码构建](#从源码构建)** · [发布说明][release] · [图文博客][blog] · [English](#english)
+**[下载 v0.8.0][dmg] · [ZIP][zip] · [从源码构建](#从源码构建)** · [发布说明][release] · [图文博客][blog] · [English](#english)
 
-[安装](#下载与上手) · [0.7.0 新功能](#070-有什么新东西) · [功能](#七个页面五个桌面组件) · [隐私](#权限与数据) · [截图](#截图与演示) · [源码](#从源码构建)
+[安装](#下载与上手) · [0.8.0 新功能](#080-有什么新东西) · [功能](#七个页面五个桌面组件) · [隐私](#权限与数据) · [截图](#截图与演示) · [源码](#从源码构建)
 
 ## 下载与上手
 
 | 平台 | 下载 | 系统要求 |
 | --- | --- | --- |
-| macOS | [v0.7.0 DMG][dmg] · [ZIP][zip] | macOS 13+ · Apple 芯片（M1 及以后） |
+| macOS | [v0.8.0 DMG][dmg] · [ZIP][zip] | macOS 13+ · Apple 芯片（M1 及以后） |
 
-1. 下载 [v0.7.0 DMG][dmg]，把「菜鱼 Mac 小助手」拖到「应用程序」；也可以[下载 ZIP][zip]，解压后移进去。两个安装包都只面向 Apple 芯片（M1 及以后），要求 macOS 13 及以上。不提供 Intel 或 Windows 安装包；Intel 机型可以尝试[按本机架构构建](#从源码构建)，这里没有 Intel 实机验证。
+1. 下载 [v0.8.0 DMG][dmg]，把「菜鱼 Mac 小助手」拖到「应用程序」；也可以[下载 ZIP][zip]，解压后移进去。两个安装包都只面向 Apple 芯片（M1 及以后），要求 macOS 13 及以上。不提供 Intel 或 Windows 安装包；Intel 机型可以尝试[按本机架构构建](#从源码构建)，这里没有 Intel 实机验证。
 2. 双击应用。它没有 Dock 图标：菜单栏里的小鱼图标**左键开面板、右键开快捷菜单**。首次打开如遇未验证开发者提示，这是未做 Apple 公证的 ad-hoc 签名包。确认来自本仓库的 Release 后，按 [Apple 的说明](https://support.apple.com/102445)在「系统设置 → 隐私与安全性」单独允许打开；无需关闭系统保护。
-3. 想记录键盘时，到「键盘记录 → 开启统计」，授予「输入监控」。开启后，关闭面板或切到其他应用也会在后台继续计数（被动 `CGEvent` 监听，只计数、不拦截按键）。只用电池、硬件、活动或桌面组件时，不需要给键盘记录权限。
-4. 想用「实验室 → 窗口」时，点「读取窗口」后按提示到「系统设置 → 隐私与安全性 → 辅助功能」授权；不授权时其余功能照常。区域截图会调用系统截屏工具，如系统提示需要屏幕录制权限，可按系统设置授权后再试。
+3. **新手设置会首次自动弹出**：一张卡检查一项权限（输入监控、辅助功能、屏幕录制、通知），逐项点击申请或跳过；之后可在「设置 → 新手设置与权限 → 打开向导」或右键菜单「新手设置与权限…」重新打开。全部权限可选，不授权也能使用电池、硬件、活动、剪贴板与桌面组件。
+4. 想记录键盘时，到「键盘记录 → 开启统计」，授予「输入监控」。开启后，关闭面板或切到其他应用也会在后台继续计数（被动 `CGEvent` 监听，只计数、不拦截按键）。想用「实验室 → 窗口」时，点「读取窗口」后按提示到「系统设置 → 隐私与安全性 → 辅助功能」授权；区域截图会调用系统截屏工具，如系统提示需要屏幕录制权限，可按系统设置授权后再试。
 
-升级时先退出旧版，然后用新 App 替换「应用程序」里的副本。升级前可在「设置 → 键盘记录数据」导出 JSON；恢复会合并记录，不覆盖已有进度。0.7.0 会把 0.6 的「桌面鱼缸」下线并从组件归档中移除，旧桌面组件偏好与位置（除已下线的卡片）保留；旧「今日鱼塘」桌面卡也不会复活。要卸载，先关闭开机启动、退出应用，再移除 App，并按需撤销系统权限。
+升级时先退出旧版，然后用新 App 替换「应用程序」里的副本；0.8.0 首次进入会自动打开一次新手设置（权限向导），也可随时从设置重新打开。升级前可在「设置 → 键盘记录数据」导出 JSON；恢复会合并记录，不覆盖已有进度。0.7.0 会把 0.6 的「桌面鱼缸」下线并从组件归档中移除，旧桌面组件偏好与位置（除已下线的卡片）保留；旧「今日鱼塘」桌面卡也不会复活。要卸载，先关闭开机启动、退出应用，再移除 App，并按需撤销系统权限。
+
+## 0.8.0 有什么新东西
+
+- **新手设置 / 权限向导**：首次启动（以及从 0.7 升级后的首次进入）自动弹出；在「设置 → 新手设置与权限 → 打开向导」或菜单栏右键「新手设置与权限…」可随时重开。进入后逐项检测并申请，不再把所有权限说明堆在一个设置页里。
+- **一张卡只讲一项权限**：输入监控（键盘记录）、辅助功能（窗口标签管理与充电上限）、屏幕录制（区域截图）、通知（断网提醒）。卡片写明用途、数据边界、系统设置路径，并用「待申请 / 已授权 / 未授权 / 不可用」实时标示状态。
+- **按状态变化的单一主按钮**：未申请时「申请」触发系统授权提示；未授权时变为「打开系统设置」；已授权时变为「下一步」并在最后进入权限总览。另提供「跳过此项」「上一步」「稍后设置」「打开系统设置 ↗」「重新检测」；总览可点击任意一项回看。
+- **只读检测，不主动打扰**：启动和轮询只调用 `CGPreflight*` / `AXIsProcessTrusted` / 通知设置读取，不弹系统权限框；只有点击「申请」才会调用 `CGRequest*` / `AXIsProcessTrustedWithOptions` / `requestAuthorization`。授权状态每 1.2 秒轮询仅在向导打开时运行，从系统设置返回或应用重新激活也会立即刷新。
+- 屏幕录制授权后 macOS 可能要求重新打开菜鱼；向导会明确提示。通知授权只代表系统允许通知，断网提醒仍需在设置里单独开启。
+- **测试与样本**：`--check` 增加 `OnboardingCheck`（目录、状态机、申请与设置跳转、持久化、步骤导航、预览隔离）；`--pond-snapshots` 增加新手向导宽/窄屏与日间/深海样本，共 80 张。
 
 ## 0.7.0 有什么新东西
 
@@ -78,10 +87,12 @@ A local-first Mac menu bar companion for hardware and kernel insight, keyboard a
 | `⌘,` · `⌘D` · `⌘Q` | 设置 · 切主题 · 退出 / Settings · Theme · Quit |
 | `⌘⇧K` | 键盘记录页开启或暂停统计 / Start or pause keyboard tracking |
 | `⌘F` | 组件中心搜索组件或模板 / Focus Widget Center search |
-| `Return` | 剪贴板搜索框复制第一条；组件搜索/窗口搜索切换或打开第一条 / Copy or open the first match |
+| `Return` | 剪贴板搜索框复制第一条；组件搜索/窗口搜索切换或打开第一条；权限向导执行主操作 / Copy, open or confirm the primary action |
 | 方向键 / `Tab` | 窗口列表移动选择与聚焦按钮 / Move through the window list |
 
 ## 截图与演示
+
+<p align="center"><img src="screenshots/sea-onboarding.png" width="31%" alt="新手设置：权限向导深海主题"> <img src="screenshots/day-onboarding.png" width="31%" alt="新手设置：权限向导日间主题"> <img src="screenshots/day-onboarding-summary.png" width="31%" alt="权限检查总览"></p>
 
 <p align="center"><img src="screenshots/sea-hardware-kernel.png" width="31%" alt="硬件内核页：逐核负载、内核态与用户态、负载与内存"> <img src="screenshots/sea-hardware-screen.png" width="31%" alt="硬件屏幕页：亮度、实时帧率与亮度时间流"> <img src="screenshots/sea-hardware-clicks.png" width="31%" alt="硬件点击页：今日、会话与近 7 天左右键"></p>
 
@@ -91,7 +102,7 @@ A local-first Mac menu bar companion for hardware and kernel insight, keyboard a
 
 左键点菜单栏小鱼打开面板，`⌘1`–`⌘7` 切换页面；右键可直接进入今日、应用、网络、硬件、键盘记录、剪贴板、实验室或窗口标签管理。无需账号，统计留在本机。所有截图使用隔离示例数据或本机公开传感器读数，不读取你的键盘记录、窗口或剪贴板。
 
-`--pond-snapshots` 当前生成 **74 张**独立样本，覆盖 276/356 pt、日间/深海、Mac/Windows 键盘布局、空记录状态、近 60 天内的活动/网络子页、键盘记录五子页、硬件五子页（含 276 pt 内核/屏幕/点击）、电池页、组件中心、实验室三子页与桌面卡片。演示 GIF 从这些示例界面帧合成，不是屏幕录像：
+`--pond-snapshots` 当前生成 **80 张**独立样本，覆盖 276/356 pt、日间/深海、Mac/Windows 键盘布局、空记录状态、近 60 天内的活动/网络子页、键盘记录五子页、硬件五子页（含 276 pt 内核/屏幕/点击）、电池页、组件中心、实验室三子页、新手设置向导与权限总览以及桌面卡片。演示 GIF 从这些示例界面帧合成，不是屏幕录像：
 
 <details>
 <summary>播放当前源码演示 GIF / Play the current-source demo</summary>
@@ -108,12 +119,12 @@ A local-first Mac menu bar companion for hardware and kernel insight, keyboard a
 </details>
 
 <details>
-<summary>浏览当前源码全部 74 张截图的索引 / All 74 current-source screenshots</summary>
+<summary>浏览当前源码全部 80 张截图的索引 / All 80 current-source screenshots</summary>
 
 | 主题 | 文件前缀 | 覆盖 |
 | --- | --- | --- |
-| 日间 / Day | `day-*` | 窄屏概览/热力图（Mac 与 Windows 布局）/空记录/成就/图鉴/报告、宽屏键盘记录、活动三子页（含窄屏）、电池、硬件内核/屏幕/点击/风扇/温度（含 276 pt 内核/屏幕/点击）、设置、组件中心与桌面卡、实验室 Wi-Fi/窗口/截图 |
-| 深海 / Deep Sea | `sea-*` | 同上全部页面与状态，配套深色目录与设置 |
+| 日间 / Day | `day-*` | 窄屏概览/热力图（Mac 与 Windows 布局）/空记录/成就/图鉴/报告、宽屏键盘记录、活动三子页（含窄屏）、电池、硬件内核/屏幕/点击/风扇/温度（含 276 pt 内核/屏幕/点击）、新手设置与权限总览（含 276 pt）、设置、组件中心与桌面卡、实验室 Wi-Fi/窗口/截图 |
+| 深海 / Deep Sea | `sea-*` | 同上全部页面与状态（含新手设置与权限总览），配套深色目录与设置 |
 
 逐张文件保存在 [`screenshots/`](screenshots/)：
 
@@ -128,6 +139,10 @@ A local-first Mac menu bar companion for hardware and kernel insight, keyboard a
 | 实验室 Wi‑Fi · 日间 | 实验室 窗口 · 深海 | 实验室 截图 · 日间 | 实验室 截图 · 深海 |
 | --- | --- | --- | --- |
 | ![Wi-Fi 测点](screenshots/day-lab-wifi.png) | ![窗口标签管理](screenshots/sea-lab-windows.png) | ![截图工作台](screenshots/day-lab-screenshot.png) | ![截图工作台](screenshots/sea-lab-screenshot.png) |
+
+| 新手设置 · 深海 | 新手设置 · 日间 | 权限总览 · 日间 | 窄屏向导 · 日间 |
+| --- | --- | --- | --- |
+| ![新手设置深海](screenshots/sea-onboarding.png) | ![新手设置日间](screenshots/day-onboarding.png) | ![权限总览](screenshots/day-onboarding-summary.png) | ![窄屏权限向导](screenshots/day-276-onboarding.png) |
 
 | 活动 · 日间 | 活动 · 深海 | 窄屏硬件内核 · 深海 | 窄屏点击 · 日间 |
 | --- | --- | --- | --- |
@@ -157,7 +172,7 @@ app='build/菜鱼 Mac 小助手.app/Contents/MacOS/Caiyu'
 codesign --verify --deep --strict 'build/菜鱼 Mac 小助手.app'
 ```
 
-`--check` 执行模型断言（含硬件/电池/内核格式、Wi‑Fi、窗口回滚、截图/OCR 解析、组件 v2→v3 迁移/吸附、菜单栏固定宽度与后台监听）并输出 `build/` 下的诊断图；`--pond-snapshots` 在 `screenshots/` 生成隔离样本。涉及窗口焦点的 `--pond-ui-check` 需当前会话可聚焦。可用 `tools/soak.sh 7200 build/soak-final` 对已构建程序做 2 小时连续隔离回归，记录起止时间、提交和二进制 SHA-256。
+`--check` 执行模型断言（含硬件/电池/内核格式、Wi‑Fi、窗口回滚、截图/OCR 解析、组件 v2→v3 迁移/吸附、权限向导状态机与持久化、菜单栏固定宽度与后台监听）并输出 `build/` 下的诊断图；`--pond-snapshots` 在 `screenshots/` 生成隔离样本。涉及窗口焦点的 `--pond-ui-check` 需当前会话可聚焦。可用 `tools/soak.sh 7200 build/soak-final` 对已构建程序做 2 小时连续隔离回归，记录起止时间、提交和二进制 SHA-256。
 
 ```bash
 swiftc -O tools/slideshow.swift -o build/slideshow
@@ -169,6 +184,7 @@ SwiftUI 负责面板界面，AppKit 管理菜单栏、桌面卡片和钉图浮�
 
 ## 权限与数据
 
+- **新手设置 / 权限向导**：首次启动（或从旧版升级后首次进入）自动打开一次，之后可随时从设置或右键菜单打开。进入向导时只调用只读预检，不会弹系统权限提示；只有点击「申请」才调用对应系统 API 或打开对应设置面板。四项权限全部可选：输入监控、辅助功能、屏幕录制、通知；不授权不影响电池、硬件、活动、剪贴板、桌面组件等核心功能。已申请过的项目记在本机偏好键中，仅用于把「待申请」显示为「未授权」；总览与每项状态会自动刷新。
 - **键盘记录 / 输入监控**：在 Mac 上统计键位计数、按小时汇总、活跃天数和解锁记录；不保存输入文本、顺序、每次敲击的时间戳或应用名称。系统安全输入开启时不计数。在支持输入监控的 macOS 上使用被动会话级 `CGEvent.tap`（只监听、不拦截），关闭面板或应用在后台时仍统计；系统因超时/用户输入禁用 tap 时自动恢复，唤醒或回到应用时复查。每日明细保留最近 7 个自然日，累计统计留在本机；你随时可以暂停或清空。
 - **硬件与内核**：逐核负载来自内核计数，P/E 标签只按 IORegistry 实测映射；内核态/用户态来自 CPU tick 差，load average 来自 `getloadavg`，内存来自 `host_statistics64`，交换空间来自 `vm.swapusage`，热状态来自系统 `thermalState`；只在对应硬件子页打开且面板可见时刷新，不读进程内容。亮度时间流在应用运行期间每 60 秒和进入屏幕子页时采样，存亮度百分比与时间（最多 24 小时 / 512 点），变化即刻记录、平稳每 5 分钟留点，存档读不懂时暂停写入不覆盖；点击计数每 5 秒按系统累计计数器增量写入本机 14 天账本，首次只建基线，不记录位置、应用或目标。实时帧率是 `CVDisplayLink` 的显示刷新回调估算，不是单个 App/游戏的渲染帧率。
 - **窗口管理 / 辅助功能**：只有点「读取窗口」才读取其他常规应用的窗口标题、位置、最小化状态和前方顺序。窗口标题和列表只保留在内存，离开实验室窗口页或关闭面板即清空，不写历史、不导出、不自动关闭或休眠窗口；恢复位置只在进程内存保留 AX 引用和原始坐标。没有辅助功能权限时显示说明，不影响其他页面。充电上限调整也只在主动操作时使用辅助功能。
@@ -185,21 +201,23 @@ SwiftUI 负责面板界面，AppKit 管理菜单栏、桌面卡片和钉图浮�
 
 Caiyu Mac Assistant keeps battery health and power estimates, hardware/kernel monitoring, a keyboard record, clipboard history, desktop cards, optional app activity, and a local tool lab within reach of your menu bar. No account, telemetry, cloud sync, or third-party runtime dependencies; the core app works offline.
 
-**Install and open.** The [v0.7.0 DMG][dmg] and [ZIP][zip] require macOS 13 or later on **Apple Silicon (M1 or later)**. No Intel or Windows installer is published; Intel Macs can try [building for the host architecture](#从源码构建), but Intel hardware is not tested here. Move the `.app` to Applications and open it: there is no Dock icon. Left-click the menu bar fish for the panel; right-click for shortcuts. If macOS blocks the ad-hoc-signed, unnotarized app, follow [Apple’s guide](https://support.apple.com/102445) after confirming it came from this repository.
+**Install and open.** The [v0.8.0 DMG][dmg] and [ZIP][zip] require macOS 13 or later on **Apple Silicon (M1 or later)**. No Intel or Windows installer is published; Intel Macs can try [building for the host architecture](#从源码构建), but Intel hardware is not tested here. Move the `.app` to Applications and open it: there is no Dock icon. Left-click the menu bar fish for the panel; right-click for shortcuts. If macOS blocks the ad-hoc-signed, unnotarized app, follow [Apple’s guide](https://support.apple.com/102445) after confirming it came from this repository.
+
+**What’s new in 0.8.0.** First launch (and the first launch after upgrading from 0.7) opens a step-by-step onboarding permission wizard, also available from Settings → 新手设置与权限 and the right-click menu. It checks Input Monitoring, Accessibility, Screen Recording and Notifications one card at a time, shows a live 待申请 / 已授权 / 未授权 / 不可用 status, and adapts the primary action (request, open System Settings, or continue). Each step includes the exact System Settings path, a direct open link, re-check, skip, back and a final overview; all permissions are optional. Only read-only preflight checks run automatically; system prompts and Settings panes are opened only when you press a button. Returning from System Settings refreshes automatically, and Screen Recording notes that macOS may require relaunching the app.
 
 **What’s new in 0.7.0.** The menu bar item now uses a fixed slot length (30 pt icon, 118 pt network) with left-aligned tabular network text, so live rates no longer shift it. “Pond” is renamed to Keyboard Log throughout the UI, menus and backups. The desktop aquarium is retired: storage moves to `desktopWidgets.v3` and drops the aquarium while preserving every other card, option and position when migrating 0.6’s v2 archive. A new Hardware page groups Kernel (per-core load with measured P/E labels, kernel/user/idle CPU split, load averages, uptime, Darwin release, wired/compressed memory, swap and thermal state), Fan, Temperature, Screen (brightness, display mode, continuous display-link FPS cadence with frame time and a 24h brightness timeline sampled every 60s with five-minute steady heartbeats), and Clicks (today, session and seven-day left/right/other click totals kept locally for 14 days). The Battery page adds health from full-charge/design capacity, battery net watts, estimated time to full or empty, and rated/negotiated adapter ceilings without pretending the adapter’s rating is live wall input. The Lab keeps Wi‑Fi spot measurements, window triage and the screenshot workbench.
 
 **Panels and privacy.** Seven pages: Battery, Hardware (Kernel, Fan, Temperature, Screen, Clicks), Keyboard Log, Activity (Today, Apps, Network), Widgets, Clipboard and Lab (Wi‑Fi, Windows, Screenshot). Five optional desktop cards: System Resources, Network, Battery, Screen and Clock. Panels are app-managed non-key floating windows, not WidgetKit widgets. Keyboard logging uses Input Monitoring only and stores aggregates (seven days of daily detail plus lifetime locally), never typed text, input order, per-event timestamps or app names; Secure Input and key repeats are skipped. Window titles exist only in memory while the page is open, and window restore data stays in process memory. Region screenshots use the system interactive screenshot tool (Screen Recording permission may be required), write a temporary file that is removed immediately, and never paste the previous image on cancel. Clipboard text history (50 items plus pins) stays in memory; unmarked sensitive text may still be captured. Clipboard images and OCR only run on explicit button presses and stay in memory; OCR text does not enter the text history. Activity, network history and network-loss alerts are opt-in, kept locally for up to 30 days. Accessibility is used for the window lab only after you click Read Windows, and for charge-limit changes when you explicitly adjust them. Hardware sampling runs only while the relevant page is visible. Live FPS is display-link cadence, not per-app rendering FPS. Temperature cards exist only for readings actually available on the current Mac; battery net watts come from voltage × current, while adapter power is a rated/negotiated ceiling, not live input power. Fan control depends on hardware; there is no fan control on fanless Macs.
 
-**Build or get help.** Install Xcode Command Line Tools (Swift 5.9+), Python 3 and `rsvg-convert` (`librsvg`), then run the [build and self-check commands](#从源码构建). The 74 isolated screenshots and demo GIFs of the current source are in the gallery above; use `tools/soak.sh 7200 build/soak-final` for the two-hour isolated regression. Back up keyboard records from Settings before moving to another Mac; restore merges statistics. Before removing the app, turn off launch at login, quit it and revoke any permissions you no longer need. Read the [release notes][release], [product research](docs/caiyu/RESEARCH.md), the [illustrated project story][blog] (Chinese), or [file an issue][issues].
+**Build or get help.** Install Xcode Command Line Tools (Swift 5.9+), Python 3 and `rsvg-convert` (`librsvg`), then run the [build and self-check commands](#从源码构建). The 80 isolated screenshots and demo GIFs of the current source are in the gallery above; use `tools/soak.sh 7200 build/soak-final` for the two-hour isolated regression. Back up keyboard records from Settings before moving to another Mac; restore merges statistics. Before removing the app, turn off launch at login, quit it and revoke any permissions you no longer need. Read the [release notes][release], [product research](docs/caiyu/RESEARCH.md), the [illustrated project story][blog] (Chinese), or [file an issue][issues].
 
 ## License
 
 [MIT](LICENSE) © 2026 cykx-ok
 
-[dmg]: https://github.com/cykx-ok/caiyu-mac/releases/download/v0.7.0/CaiyuAssistant-0.7.0.dmg
-[zip]: https://github.com/cykx-ok/caiyu-mac/releases/download/v0.7.0/CaiyuAssistant-0.7.0.zip
-[release]: https://github.com/cykx-ok/caiyu-mac/releases/tag/v0.7.0
+[dmg]: https://github.com/cykx-ok/caiyu-mac/releases/download/v0.8.0/CaiyuAssistant-0.8.0.dmg
+[zip]: https://github.com/cykx-ok/caiyu-mac/releases/download/v0.8.0/CaiyuAssistant-0.8.0.zip
+[release]: https://github.com/cykx-ok/caiyu-mac/releases/tag/v0.8.0
 [releases]: https://github.com/cykx-ok/caiyu-mac/releases
 [blog]: https://cykx-ok.github.io/posts/10/
 [issues]: https://github.com/cykx-ok/caiyu-mac/issues

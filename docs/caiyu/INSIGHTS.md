@@ -82,3 +82,13 @@
 **电池。** 健康度优先用 `AppleRawMaxCapacity / DesignCapacity`（限定在 30%–125%，否则回退到系统健康度字符串）；显示满充 / 设计容量 mAh。预计时间优先采用系统 `TimeRemaining`（只接受 1–2880 分钟），缺失时用 `mAh × 电量% ÷ |电流|` 粗估并标注「粗估」；0 mA/已满/异常容量不出伪时间。适配器显示额定瓦数，并可在同一连接器同时报告 `AdapterVoltage` 与 `Current` 时给出协商上限（如 20 V × 3.39 A ≈ 67.8 W）；两者都**不是**墙插实时输入功率，净功率仍仅由电池 `Voltage × 电流` 得出。
 
 **复验补充。** `--check` 现包含 `HardwareCheck`（电池健康/估算/协商瓦数、内核格式、点击账本回滚与跨日、v2→v3 组件迁移与鱼缸移除）和新的 `--check --menu-only` 固定栏宽断言；`--pond-snapshots` 生成 74 张隔离样本并新增硬件五子页、电池页与 276 pt 内核/屏幕/点击视图。
+
+## 0.8.0 权限向导口径
+
+**新手设置入口与首次自动弹出。** `PermissionCenter.firstRunKey = "onboarding.v1"` 只控制首次自动弹出：`applicationDidFinishLaunching` 在正常启动且未设置该键时打开向导并写入 `true`，所以从 0.7 升级后的第一次进入也会看到一次；选择「稍后设置」、关闭或完成后都不会再次自动弹出。设置页顶部「新手设置与权限 → 打开向导」和状态栏右键「新手设置与权限…」可随时重开；通过右键进入其他页面会自动退出向导。`--demo`、诊断与隔离快照不读取或写入这个真实偏好键。
+
+**只读检测与用户触发申请。** 检测并行读取 `CGPreflightListenEventAccess`、`AXIsProcessTrusted`、`CGPreflightScreenCaptureAccess` 与 `UNUserNotificationCenter.getNotificationSettings`，不触发系统权限框。只有点击「申请」才分别调用 `CGRequestListenEventAccess`、`AXIsProcessTrustedWithOptions(prompt)`、`CGRequestScreenCaptureAccess` 或 `requestAuthorization([.alert])`；「打开系统设置」只打开对应的系统偏好面板链接。权限向导可见时每 1.2 秒刷新一次，面板关闭、离开向导或应用重新激活时也会刷新/停止轮询，避免后台空转。`PermissionProbe` 支持注入假探针，`OnboardingCheck` 在隔离偏好中验证目录、状态机、申请、设置跳转、持久化、步骤边界与预览隔离，不会触发真实 TCC 弹窗。
+
+**状态与文案。** 未获得且本地没申请过的项目显示「待申请」；申请或点过系统设置后仍未获得显示「未授权」并提示到系统设置手动开启；申请过是否成功只记在本机偏好 `permissionWizard.requested.v1`，不推测系统拒绝原因。屏幕录制授权后 macOS 可能要求重新打开应用，界面明确提示；通知授权后断网提醒仍需在设置里单独开启。所有权限均可选，向导在开始时、每项数据说明和总览页都重申未授权不影响核心功能。
+
+**测试与快照。** `--check` 新增 `OnboardingCheck`；`--check --menu-only` 断言右键「新手设置与权限…」进入向导且切到剪贴板会退出向导；`--pond-snapshots` 增加日间/深海的新手设置与权限总览 356 pt 以及 276 pt 窄屏向导，共 80 张隔离样本。设置页截图同步显示「新手设置与权限」卡片和当前已授权数量。

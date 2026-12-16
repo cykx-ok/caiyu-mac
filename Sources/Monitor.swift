@@ -186,9 +186,11 @@ enum AppPage {
 final class Monitor: ObservableObject {
     let pond: Pond
     let fan: FanControl
+    let permissions: PermissionCenter
     private let preferences: UserDefaults?
     private let activityDefaults: UserDefaults?
     var localDataDefaults: UserDefaults? { activityDefaults }
+    @Published var showOnboarding = false
     private var lastActivityData: Data?
     @Published var page = 0 {
         didSet { syncNetworkMonitor(); syncUsageTimer() }
@@ -294,6 +296,7 @@ final class Monitor: ObservableObject {
     var revealTodayHeatmap: (() -> Void)?
 
     func navigateToPond(todayHeatmap: Bool) {
+        showOnboarding = false
         page = AppPage.keyboard
         if todayHeatmap {
             pondTab = 1
@@ -303,20 +306,37 @@ final class Monitor: ObservableObject {
     }
 
     func navigateToHardware(_ tab: HardwareTab = .kernel) {
+        showOnboarding = false
         hardwareTab = tab
         page = AppPage.hardware
     }
 
     func navigateToInsights(_ tab: InsightTab = .today) {
+        showOnboarding = false
         insightTab = tab
         page = AppPage.activity
         openInsights.send(())
     }
 
     func navigateToLab(_ tool: LabTool = .wifi) {
+        showOnboarding = false
         labTool = tool
         page = AppPage.lab
         openLab.send(())
+    }
+
+    func beginOnboarding() {
+        permissions.refresh()
+        permissions.step = 0
+        showOnboarding = true
+    }
+
+    func finishOnboarding() {
+        showOnboarding = false
+        permissions.stopMonitoring()
+        if preferences != nil, !UserDefaults.standard.bool(forKey: PermissionCenter.firstRunKey) {
+            UserDefaults.standard.set(true, forKey: PermissionCenter.firstRunKey)
+        }
     }
 
     @Published var recording: Bool {
@@ -375,6 +395,7 @@ final class Monitor: ObservableObject {
         self.activityDefaults = dataDefaults
         pond = Pond(preview: preview)
         fan = FanControl(readHardware: !preview)
+        permissions = PermissionCenter(preview: preview, defaults: dataDefaults)
         if preview {
             let reference = PondWorkstationPreview.referenceDate
             brightnessHistory = BrightnessHistory.preview(now: reference)
@@ -448,6 +469,7 @@ final class Monitor: ObservableObject {
             }
             observeSleep()
             refreshPower()
+            permissions.refresh()
             syncClipboardTimer()
             syncPointerTimer()
             if networkAlerts { checkAlertAuthorization(request: false) }

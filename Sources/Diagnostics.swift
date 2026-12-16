@@ -492,6 +492,7 @@ enum Diagnostics {
         precondition(TemperatureReader.visibleKeys(in: ["CPU": .nan, "GPU": 130]) == [])
         DeviceTabCheck.run()
         HardwareCheck.run()
+        OnboardingCheck.run()
         WiFiLabCheck.run()
         PondListenerCheck.run()
         WindowLabCheck.run()

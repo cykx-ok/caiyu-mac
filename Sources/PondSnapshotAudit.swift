@@ -151,6 +151,10 @@ enum PondSnapshotAudit {
                 to: output.appendingPathComponent("\(theme)-battery.png"))
             total += 1
             let settingsSize = Dashboard.size(for: AppPage.battery)
+            model.permissions.configurePreview(states: [
+                .inputMonitoring: .granted, .accessibility: .granted,
+                .screenRecording: .denied, .notifications: .notRequested,
+            ])
             try save(Dashboard(model: model, page: .constant(AppPage.battery), pondTab: .constant(0), startSettings: true)
                 .environment(\.pondStaticPreview, true), width: settingsSize.width, height: settingsSize.height,
                 to: output.appendingPathComponent("\(theme)-insights-settings.png"))
@@ -187,8 +191,46 @@ enum PondSnapshotAudit {
                 total += 1
             }
             model.hardwareTab = .kernel
+            model.showOnboarding = true
+            model.permissions.configurePreview(states: [
+                .inputMonitoring: .notRequested, .accessibility: .granted,
+                .screenRecording: .denied, .notifications: .notRequested,
+            ], step: 0)
+            let onboardingSize = Dashboard.size(for: AppPage.battery, onboarding: true)
+            try save(Dashboard(model: model, page: .constant(AppPage.battery), pondTab: .constant(0))
+                .environment(\.pondStaticPreview, true), width: onboardingSize.width, height: onboardingSize.height,
+                to: output.appendingPathComponent("\(theme)-onboarding.png"))
+            total += 1
+            model.permissions.configurePreview(states: [
+                .inputMonitoring: .granted, .accessibility: .granted,
+                .screenRecording: .denied, .notifications: .notRequested,
+            ], step: PermissionCenter.summaryStep)
+            try save(Dashboard(model: model, page: .constant(AppPage.battery), pondTab: .constant(0))
+                .environment(\.pondStaticPreview, true), width: onboardingSize.width, height: onboardingSize.height,
+                to: output.appendingPathComponent("\(theme)-onboarding-summary.png"))
+            total += 1
+            model.permissions.configurePreview(states: [
+                .inputMonitoring: .notRequested, .accessibility: .denied,
+                .screenRecording: .denied, .notifications: .notRequested,
+            ], step: 1, messages: [
+                .accessibility: "已请求辅助功能权限。请在「系统设置 → 隐私与安全性 → 辅助功能」打开菜鱼，返回后会自动刷新。",
+            ])
+            try save(OnboardingView(model: model, center: model.permissions, onClose: {})
+                .foregroundColor(model.ink)
+                .environment(\.colorScheme, light ? .light : .dark)
+                .environment(\.pondStaticPreview, true)
+                .padding(14)
+                .background { CanvasBackdrop(model: model) },
+                width: 276, height: 470,
+                to: output.appendingPathComponent("\(theme)-276-onboarding.png"))
+            total += 1
+            model.showOnboarding = false
+            model.permissions.configurePreview(states: [
+                .inputMonitoring: .notRequested, .accessibility: .notRequested,
+                .screenRecording: .notRequested, .notifications: .notRequested,
+            ], step: 0)
         }
-        print("PASS: \(total) isolated screenshots (276pt/356pt, day/deep sea, keyboard log, hardware/kernel/screen/clicks, battery, widget center and lab): \(output.path)")
+        print("PASS: \(total) isolated screenshots (276pt/356pt, day/deep sea, keyboard log, hardware/kernel/screen/clicks, battery, widget center, lab and onboarding): \(output.path)")
     }
 
     private static func panel(_ model: Monitor, date: Date, tab: Int) -> some View {

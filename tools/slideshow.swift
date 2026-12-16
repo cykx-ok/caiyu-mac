@@ -51,6 +51,8 @@ case "insights":
     ]
 case "current":
     slides = [
+        Slide(file: "sea-onboarding.png", caption: "新手设置 · 逐项检测并申请系统权限", width: 470),
+        Slide(file: "day-onboarding-summary.png", caption: "权限总览 · 已授权状态一眼可见", width: 470),
         Slide(file: "sea-hardware-kernel.png", caption: "硬件 · 内核态、P/E 逐核与负载", width: 500),
         Slide(file: "sea-hardware-screen.png", caption: "屏幕 · 实时帧率与亮度时间流", width: 500),
         Slide(file: "sea-hardware-clicks.png", caption: "点击 · 今日、会话与近 7 天左右键", width: 500),

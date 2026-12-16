@@ -34,7 +34,9 @@ struct Dashboard: View {
     static let baseHeight: CGFloat = 456
     static let pondHeight: CGFloat = 608
     static let hardwareHeight: CGFloat = 596
-    static func size(for page: Int) -> NSSize {
+    static let onboardingHeight: CGFloat = 420
+    static func size(for page: Int, onboarding: Bool = false) -> NSSize {
+        if onboarding { return NSSize(width: 396, height: onboardingHeight + 40) }
         let height: CGFloat
         switch page {
         case AppPage.keyboard: height = pondHeight
@@ -47,13 +49,16 @@ struct Dashboard: View {
         return NSSize(width: 396, height: height + 40)
     }
     private var height: CGFloat {
-        Self.size(for: page).height - 40
+        model.showOnboarding ? Self.onboardingHeight : Self.size(for: page).height - 40
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
-            if showSettings {
+            if model.showOnboarding {
+                OnboardingView(model: model, center: model.permissions, onClose: { model.finishOnboarding() })
+                    .transition(.opacity)
+            } else if showSettings {
                 SettingsView(model: model)
                     .transition(.opacity.combined(with: .move(edge: .trailing)))
             } else {
@@ -80,6 +85,10 @@ struct Dashboard: View {
         .environment(\.colorScheme, model.light ? .light : .dark)
         .animation(reduced ? nil : .easeOut(duration: 0.18), value: page)
         .animation(reduced ? nil : .easeOut(duration: 0.2), value: showSettings)
+        .animation(reduced ? nil : .easeOut(duration: 0.18), value: model.showOnboarding)
+        .onChange(of: model.showOnboarding) { showing in
+            if showing { showSettings = false }
+        }
         .onReceive(model.openPond) { page = AppPage.keyboard; showSettings = false }
         .onReceive(model.openInsights) { page = AppPage.activity; showSettings = false }
         .onReceive(model.openClipboard) { page = AppPage.clipboard; showSettings = false }
@@ -90,30 +99,42 @@ struct Dashboard: View {
         HStack(spacing: 10) {
             ZStack {
                 RoundedRectangle(cornerRadius: 11, style: .continuous).fill(model.mint.opacity(model.light ? 0.12 : 0.15))
-                if page == AppPage.keyboard && !showSettings {
+                if !model.showOnboarding && page == AppPage.keyboard && !showSettings {
                     Image(systemName: "keyboard").font(.system(size: 16, weight: .semibold)).foregroundColor(model.mint)
                 } else { Art.fish.resizable().scaledToFit().frame(width: 28) }
             }
             .frame(width: 36, height: 36)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
-                Text(showSettings ? "设置" : "菜鱼 Mac 小助手")
+                Text(model.showOnboarding ? "新手设置" : showSettings ? "设置" : "菜鱼 Mac 小助手")
                     .font(.system(size: 19, weight: .bold, design: .rounded))
-                Text(showSettings ? "偏好、组件与数据" : "本地运行 · 数据留在本机")                    .font(.system(size: 10)).foregroundColor(model.muted)
+                Text(model.showOnboarding ? "逐项检测 · 按需授权" : showSettings ? "偏好、组件与数据" : "本地运行 · 数据留在本机")
+                    .font(.system(size: 10)).foregroundColor(model.muted)
             }
             Spacer()
-            HeaderIconButton(model: model, icon: showSettings ? "chevron.left" : "gearshape", active: showSettings, help: showSettings ? "返回" : "设置") {
-                withAnimation(reduced ? nil : .easeInOut(duration: 0.18)) { showSettings.toggle() }
+            if model.showOnboarding {
+                HeaderIconButton(model: model, icon: model.light ? "moon.stars.fill" : "sun.max.fill", help: model.light ? "切换到深海" : "切换到日间") {
+                    model.light.toggle()
+                }
+                .keyboardShortcut("d", modifiers: .command)
+                HeaderIconButton(model: model, icon: "xmark", help: "关闭新手设置") {
+                    model.finishOnboarding()
+                }
+                .keyboardShortcut("w", modifiers: .command)
+            } else {
+                HeaderIconButton(model: model, icon: showSettings ? "chevron.left" : "gearshape", active: showSettings, help: showSettings ? "返回" : "设置") {
+                    withAnimation(reduced ? nil : .easeInOut(duration: 0.18)) { showSettings.toggle() }
+                }
+                .keyboardShortcut(",", modifiers: .command)
+                HeaderIconButton(model: model, icon: model.light ? "moon.stars.fill" : "sun.max.fill", help: model.light ? "切换到深海" : "切换到日间") {
+                    model.light.toggle()
+                }
+                .keyboardShortcut("d", modifiers: .command)
+                HeaderIconButton(model: model, icon: "power", help: "退出菜鱼 Mac 小助手") {
+                    NSApp.terminate(nil)
+                }
+                .keyboardShortcut("q", modifiers: .command)
             }
-            .keyboardShortcut(",", modifiers: .command)
-            HeaderIconButton(model: model, icon: model.light ? "moon.stars.fill" : "sun.max.fill", help: model.light ? "切换到深海" : "切换到日间") {
-                model.light.toggle()
-            }
-            .keyboardShortcut("d", modifiers: .command)
-            HeaderIconButton(model: model, icon: "power", help: "退出菜鱼 Mac 小助手") {
-                NSApp.terminate(nil)
-            }
-            .keyboardShortcut("q", modifiers: .command)
         }
     }
 
