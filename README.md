@@ -2,17 +2,30 @@
 <h1 align="center">菜鱼 Mac 小助手 · Caiyu Mac Assistant</h1>
 <p align="center">找回刚复制的文字，看懂一天的用机节奏，顺手养一条小鱼。<br>
 A native Mac menu bar companion for clipboard history, app time, network activity and a keyboard pond.</p>
-<p align="center">macOS 13+ · Apple Silicon 安装包 / prebuilt app · SwiftUI + AppKit · MIT</p>
+<p align="center">macOS 13+ · Apple 芯片（M1 及以后） · SwiftUI + AppKit · MIT</p>
+
+[![版本](https://img.shields.io/github/v/release/cykx-ok/caiyu-mac?label=version&color=168078)](https://github.com/cykx-ok/caiyu-mac/releases)
+[![平台](https://img.shields.io/badge/macOS-10334c)](#下载)
+[![芯片](https://img.shields.io/badge/macOS-Apple%20%E8%8A%AF%E7%89%87%20%28M1%20%E5%8F%8A%E4%BB%A5%E5%90%8E%29-5b5bd6)](#下载)
+[![许可](https://img.shields.io/github/license/cykx-ok/caiyu-mac?color=168078)](LICENSE)
 
 **[构建新版源码](#从源码构建)** · [旧版 v0.5.0 DMG][dmg] · [旧版 ZIP][zip] · [发布说明][release] · [图文博客][blog] · [English](#english)
 
 > **版本说明**：下图和「状态」页来自 0.6.0 源码。上方 v0.5.0 安装包没有用机统计、菜单栏网速和新版键盘鱼塘。新功能请[从源码构建](#从源码构建)。
 
-<p align="center"><img src="screenshots/sea-insights.png" width="31%" alt="今日用机与开屏"> <img src="screenshots/day-apps.png" width="31%" alt="应用排行与工作标记"> <img src="screenshots/sea-network.png" width="31%" alt="网速变化与历史流量"></p>
-
-左键点菜单栏小鱼打开面板，按 `⌘7` 进入「状态」。也可以直接右键进入今日、应用、网络或剪贴板。无需账号，统计留在本机。截图使用隔离示例数据。
-
 [安装](#下载与上手) · [功能](#七个页面四个桌面组件) · [隐私](#权限与数据) · [截图与演示](#截图与演示) · [源码](#从源码构建)
+
+## 下载与上手
+
+| 平台 | 下载 | 系统要求 |
+| --- | --- | --- |
+| macOS | [v0.5.0 DMG][dmg] · [ZIP][zip] | macOS 13+ · Apple 芯片（M1 及以后） |
+
+1. 下载 [v0.5.0 DMG][dmg]，把应用（v0.5.0 包内仍名为「菜鱼小助手」）拖到「应用程序」；也可以[下载 ZIP][zip]，解压后移进去。两个安装包都只面向 Apple 芯片（M1 及以后），要求 macOS 13 及以上。不提供 Intel 或 Windows 安装包；Intel 机型可以尝试[按本机架构构建](#从源码构建)，这里没有 Intel 实机验证。
+2. 双击应用。它没有 Dock 图标：菜单栏里的剪贴板图标**左键开面板、右键开快捷菜单**。首次打开如遇未验证开发者提示，这是未做 Apple 公证的 ad-hoc 签名包。确认来自本仓库的 Release 后，按 [Apple 的说明](https://support.apple.com/102445)在「系统设置 → 隐私与安全性」单独允许打开；无需关闭系统保护。
+3. 想养鱼时，到「鱼塘 → 开启统计」，授予「输入监控」。若授权后仍未开始，确认授权的是「应用程序」中的这份 App，退出再打开。只用电池、剪贴板或桌面组件时，不需要给鱼塘权限。
+
+升级时先退出旧版，然后用新 App 替换「应用程序」里的副本。升级或换机前可在「设置 → 鱼塘数据」导出 JSON；恢复会合并记录，不覆盖已有进度。要卸载，先关闭开机启动、退出应用，再移除 App，并按需撤销系统权限。
 
 ## 当前源码中的改进
 
@@ -24,14 +37,6 @@ A native Mac menu bar companion for clipboard history, app time, network activit
 - **风扇趋势**：有可读传感器时，显示最近最多 40 个转速样本；趋势只供查看，不会改变风扇设定。
 - **组件一键开关**：「组件」页和菜单栏右键都能全部开启或收起，也能重置位置。收起不丢拖动位置。
 - **剪贴板更好找**：搜索高亮、匹配计数、一键清除搜索词；回车复制第一条结果，置顶项优先。
-
-## 下载与上手
-
-1. 下载 [v0.5.0 DMG][dmg]，把应用（v0.5.0 包内仍名为「菜鱼小助手」）拖到「应用程序」；也可以[下载 ZIP][zip]，解压后移进去。两个安装包均为 **arm64（Apple Silicon），要求 macOS 13+**。未提供 Intel 或 Windows 安装包；Intel 可以尝试[按本机架构构建](#从源码构建)，这里没有 Intel 实机验证。
-2. 双击应用。它没有 Dock 图标：菜单栏里的剪贴板图标**左键开面板、右键开快捷菜单**。首次打开如遇未验证开发者提示，这是未做 Apple 公证的 ad-hoc 签名包。确认来自本仓库的 Release 后，按 [Apple 的说明](https://support.apple.com/102445)在「系统设置 → 隐私与安全性」单独允许打开；无需关闭系统保护。
-3. 想养鱼时，到「鱼塘 → 开启统计」，授予「输入监控」。若授权后仍未开始，确认授权的是「应用程序」中的这份 App，退出再打开。只用电池、剪贴板或桌面组件时，不需要给鱼塘权限。
-
-升级时先退出旧版，然后用新 App 替换「应用程序」里的副本。升级或换机前可在「设置 → 鱼塘数据」导出 JSON；恢复会合并记录，不覆盖已有进度。要卸载，先关闭开机启动、退出应用，再移除 App，并按需撤销系统权限。
 
 ## 七个页面，四个桌面组件
 
@@ -65,20 +70,11 @@ A native Mac menu bar companion for clipboard history, app time, network activit
 | `⌘⇧K` | 鱼塘页开启或暂停统计 / Start or pause tracking on the Pond page |
 | `Return` | 剪贴板搜索框复制第一条结果 / Copy the first match from clipboard search |
 
-## 权限与数据
-
-- **鱼塘 / 输入监控**：在 Mac 上统计键位计数、按小时汇总、活跃天数和解锁记录；不保存输入文本、顺序、每次敲击的时间戳或应用名称。系统安全输入开启时不计数。每日明细保留最近 7 个自然日，累计统计留在本机；你随时可以暂停。
-- **电脑活动 / 默认关闭**：从开启起按日统计前台应用名称、标识、活跃秒数与进入前台的次数。切换应用时结算上一段，其余时间约每 10 秒更新。连续 5 分钟无输入后计为空闲，息屏和睡眠不计。开屏指屏幕唤醒，不是解锁。看视频、读长文时可能计为空闲。活动统计不读窗口标题、网页地址或输入内容，不依赖鱼塘权限。
-- **工作标记**：仅将标记的应用标识保存为本机偏好，直至取消或清除数据。工作用时按当前标记计算，浏览器等混用应用无法区分具体工作内容。
-- **网络历史与通知 / 默认关闭**：按日累计可用网卡收发字节、采样峰值和 macOS 路径断连；流量可能包含局域网传输。零流量不等于断网；「未连接」仅指系统报告路径不可用，不检测互联网可达性、延迟或丢包。断网通知仅在路径从可用变为不可用时触发。网络页显示时按需读取当前 Wi-Fi 信号，不扫描周围网络，不读取热点名称。信号和吞吐曲线仅在内存中保存最多约两分钟。
-- **保留与导出**：活动和网络历史独立开关，最多 30 个自然日。可在设置里导出 JSON 或清除，导出不含工作标记、Wi-Fi 信号和实时曲线。无法识别的存档会暂停写入，可先另存原档再决定是否清除。详见[设计取舍与统计口径](docs/caiyu/INSIGHTS.md)。
-- **剪贴板 / 默认开启**：只记录新复制的文本，最近 50 条历史和单独置顶的内容都只存内存，退出即清。会跳过标有密码管理器、敏感、临时等已知标记的剪贴板内容；**未标记的敏感文本仍可能被记录**。有需要可暂停或清空历史。
-- **充电上限 / 辅助功能**：仅在你主动调整上限时使用辅助功能操作系统设置。没有对应系统选项，或助手提示未能确认时，请以系统设置为准。查看电量无需此权限。
-- **温度与风扇 / 机型限制**：读数只来自设备可读的传感器。无风扇机型不能调速，多风扇机型只显示第一台风扇。手动加速需管理员确认并受安全条件限制，不建议为了调速改变系统安全设置。
-
-备份和周报由你主动导出，包含汇总统计，不含输入文本。发布或提交问题时，建议先检查截图、剪贴板内容和统计是否愿意公开。[反馈问题][issues]
-
 ## 截图与演示
+
+<p align="center"><img src="screenshots/sea-insights.png" width="31%" alt="今日用机与开屏"> <img src="screenshots/day-apps.png" width="31%" alt="应用排行与工作标记"> <img src="screenshots/sea-network.png" width="31%" alt="网速变化与历史流量"></p>
+
+左键点菜单栏小鱼打开面板，按 `⌘7` 进入「状态」。也可以直接右键进入今日、应用、网络或剪贴板。无需账号，统计留在本机。截图使用隔离示例数据。
 
 下方 v0.5.0 图片和 GIF 用于记录旧版界面；当前源码的截图与演示单独标注。最新源码版本为 0.6.0，GitHub Releases 仍提供 v0.5.0 安装包。
 
@@ -208,21 +204,34 @@ swiftc -O tools/slideshow.swift -o build/slideshow
 
 SwiftUI 负责面板界面，AppKit 管理菜单栏和四个桌面小窗；源码在 [`Sources/`](Sources/)，临时风扇控制助手在 [`Helper/`](Helper/)。历史版本见 [GitHub Releases][releases]。
 
+## 权限与数据
+
+- **鱼塘 / 输入监控**：在 Mac 上统计键位计数、按小时汇总、活跃天数和解锁记录；不保存输入文本、顺序、每次敲击的时间戳或应用名称。系统安全输入开启时不计数。每日明细保留最近 7 个自然日，累计统计留在本机；你随时可以暂停。
+- **电脑活动 / 默认关闭**：从开启起按日统计前台应用名称、标识、活跃秒数与进入前台的次数。切换应用时结算上一段，其余时间约每 10 秒更新。连续 5 分钟无输入后计为空闲，息屏和睡眠不计。开屏指屏幕唤醒，不是解锁。看视频、读长文时可能计为空闲。活动统计不读窗口标题、网页地址或输入内容，不依赖鱼塘权限。
+- **工作标记**：仅将标记的应用标识保存为本机偏好，直至取消或清除数据。工作用时按当前标记计算，浏览器等混用应用无法区分具体工作内容。
+- **网络历史与通知 / 默认关闭**：按日累计可用网卡收发字节、采样峰值和 macOS 路径断连；流量可能包含局域网传输。零流量不等于断网；「未连接」仅指系统报告路径不可用，不检测互联网可达性、延迟或丢包。断网通知仅在路径从可用变为不可用时触发。网络页显示时按需读取当前 Wi-Fi 信号，不扫描周围网络，不读取热点名称。信号和吞吐曲线仅在内存中保存最多约两分钟。
+- **保留与导出**：活动和网络历史独立开关，最多 30 个自然日。可在设置里导出 JSON 或清除，导出不含工作标记、Wi-Fi 信号和实时曲线。无法识别的存档会暂停写入，可先另存原档再决定是否清除。详见[设计取舍与统计口径](docs/caiyu/INSIGHTS.md)。
+- **剪贴板 / 默认开启**：只记录新复制的文本，最近 50 条历史和单独置顶的内容都只存内存，退出即清。会跳过标有密码管理器、敏感、临时等已知标记的剪贴板内容；**未标记的敏感文本仍可能被记录**。有需要可暂停或清空历史。
+- **充电上限 / 辅助功能**：仅在你主动调整上限时使用辅助功能操作系统设置。没有对应系统选项，或助手提示未能确认时，请以系统设置为准。查看电量无需此权限。
+- **温度与风扇 / 机型限制**：读数只来自设备可读的传感器。无风扇机型不能调速，多风扇机型只显示第一台风扇。手动加速需管理员确认并受安全条件限制，不建议为了调速改变系统安全设置。
+
+备份和周报由你主动导出，包含汇总统计，不含输入文本。发布或提交问题时，建议先检查截图、剪贴板内容和统计是否愿意公开。[反馈问题][issues]
+
 ## English
 
 Caiyu Mac Assistant keeps battery status, clipboard history, desktop panels, fan RPM, temperatures, network status and optional app activity within reach of your menu bar. New source features are not included in the published v0.5.0 installer. No account, telemetry or third-party runtime dependencies; the core app works offline.
 
-**Install and open.** The [v0.5.0 DMG][dmg] and [ZIP][zip] require macOS 13 or later on **Apple Silicon (arm64)**. No Intel or Windows installer is published for this release. The build script targets the host architecture, but Intel is not tested here. Move the `.app` to Applications, then open it and look for the clipboard icon in the menu bar (no Dock icon). Left-click for the panel, right-click for shortcuts. If macOS blocks the ad-hoc-signed, unnotarized app, follow [Apple’s guide](https://support.apple.com/102445) to approve this specific app only after confirming it came from this repository.
+**Install and open.** The [v0.5.0 DMG][dmg] and [ZIP][zip] require macOS 13 or later on **Apple Silicon (M1 or later)**. No Intel or Windows installer is published; Intel Macs can try [building for the host architecture](#从源码构建), but Intel hardware is not tested here. Move the `.app` to Applications, then open it and look for the clipboard icon in the menu bar (no Dock icon). Left-click for the panel, right-click for shortcuts. If macOS blocks the ad-hoc-signed, unnotarized app, follow [Apple’s guide](https://support.apple.com/102445) to approve this specific app only after confirming it came from this repository.
 
 **What you can do.** Check charge state, battery health and cycles; search, pin and reuse recent clipboard text; check temperatures and recent fan RPM; or manage four draggable desktop panels (system resources, Today’s Pond, aquarium and clock). The Mac Insights page shows live network throughput and path status, optional daily app usage and screen wakes; you can switch the menu bar to download/upload rates or enable a local network-loss notification. Activity, network history and alerts are opt-in; history is stored locally for up to 30 days. Settings offers Day / Deep Sea themes, launch at login and Pond backup/restore. The panels belong to the app and are not WidgetKit widgets.
 
-**Current source updates.** Click the menu bar fish and press `⌘7` for Today, Apps and Network. Search and rank apps over 1, 7 or 30 calendar days. Mark work apps with the briefcase to total their active foreground time. Screen wakes are not unlocks. Five minutes without input starts idle time. Network charts show throughput, sampled peaks and path outages, not internet latency. Wi-Fi signal readings stay in memory. The menu bar rate switch does not require network history. The pond grows without daily goals or streaks.
+**Current source updates.** Click the menu bar fish and press `⌘7` for Today, Apps and Network. Search and rank apps over 1, 7 or 30 calendar days. Mark work apps with the briefcase to total their active foreground time. Screen wakes are not unlocks. Five minutes without input starts idle time. Network charts show throughput, sampled peaks and path outages, not internet latency. Wi-Fi signal readings stay in memory. The menu bar rate switch does not require network history. The pond grows without daily goals or streaks. Fan trend shows up to 40 recent RPM samples when readable sensors exist, for viewing only. The Widgets page and the menu bar right-click menu can show or hide all desktop panels at once and reset their positions. Clipboard search highlights matches, counts them, clears the query in one click, copies the first result on `Return` and keeps pinned items first.
 
 **A pond that grows with you.** Review daily, seven-day and lifetime typing stats, switch between Mac and Windows **key layouts** in the heatmap, unlock 17 achievements and 14 collectible species, or export a weekly recap image. Level progression is cumulative; taking a day off does not undo it.
 
 **Permissions and limits.** Enable tracking in the Pond page and allow Input Monitoring only if you want key counts. It stores aggregates (recent daily details for seven calendar days, lifetime totals locally), never typed text, input order, per-event timestamps or app names. Secure Input is skipped. Clipboard history (50 recent items plus pins) stays in memory and clears on quit; unmarked sensitive text may still be captured. Charge-limit changes need Accessibility and the matching option in macOS System Settings. Fan/temperature availability depends on hardware; a supported single fan can be temporarily boosted with administrator approval. There is no fan control on fanless Macs.
 
-**Build or get help.** Install Xcode Command Line Tools (Swift 5.9+), Python 3 and `rsvg-convert` (`librsvg`), then run the [build and self-check commands](#从源码构建). Back up your Pond data from Settings before moving to another Mac; restore merges the statistics. Before removing the app, turn off launch at login, quit it and revoke any permissions you no longer need. Read the [release notes][release], see the [illustrated project story][blog] (Chinese), or [file an issue][issues].
+**Build or get help.** Install Xcode Command Line Tools (Swift 5.9+), Python 3 and `rsvg-convert` (`librsvg`), then run the [build and self-check commands](#从源码构建). Screenshots and demo GIFs of the current source are in the gallery above. Back up your Pond data from Settings before moving to another Mac; restore merges the statistics. Before removing the app, turn off launch at login, quit it and revoke any permissions you no longer need. Read the [release notes][release], see the [illustrated project story][blog] (Chinese), or [file an issue][issues].
 
 ## License
 
