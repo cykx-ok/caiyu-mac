@@ -53,6 +53,7 @@ struct Usage {
 
     static func rate(_ value: Double) -> String {
         guard value.isFinite, value >= 1 else { return "0 B/s" }
+        if value >= 1_073_741_824 { return String(format: "%.1f GB/s", value / 1_073_741_824) }
         if value < 1024 { return String(format: "%.0f B/s", value) }
         if value < 1048576 { return String(format: value < 10240 ? "%.1f KB/s" : "%.0f KB/s", value / 1024) }
         return String(format: "%.1f MB/s", value / 1048576)
@@ -60,6 +61,8 @@ struct Usage {
 
     static func compactRate(_ value: Double) -> String {
         guard value.isFinite, value >= 1 else { return "0B/s" }
+        if value >= 1_073_741_824 { return String(format: "%.1fG/s", value / 1_073_741_824) }
+        if value >= 104_857_600 { return String(format: "%.0fM/s", value / 1_048_576) }
         if value >= 1_048_576 { return String(format: "%.1fM/s", value / 1_048_576) }
         if value >= 1024 { return String(format: "%.0fK/s", value / 1024) }
         return "\(Int(value))B/s"

@@ -58,8 +58,8 @@ struct MacInsightsView: View {
     private func metric(_ title: String, _ value: String, tint: Color? = nil) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.system(size: 12, weight: .medium)).foregroundColor(tint ?? model.muted)
-            Text(value).monospacedDigit().font(.system(size: 17, weight: .semibold, design: .rounded))
-                .lineLimit(1).minimumScaleFactor(0.78)
+            Text(value).font(.system(size: model.insightTab == .network ? 15 : 17, weight: .semibold, design: .rounded))
+                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
@@ -297,7 +297,8 @@ struct MacInsightsView: View {
             HStack {
                 heading("实时网速", icon: "waveform.path")
                 Spacer()
-                Text(path.title).fontWeight(.medium).foregroundColor(path.available ? model.mint : model.pondWarmInk)
+                Text(path.title).font(.system(size: 12, weight: .medium))
+                    .foregroundColor(path.available ? model.mint : model.pondWarmInk)
             }
             HStack {
                 metric("↓ 下载", model.speedText(model.usage.networkDown), tint: model.mint)
@@ -326,12 +327,9 @@ struct MacInsightsView: View {
                     }
                     .frame(height: 58)
                     .onDisappear { hoverAge = nil }
-                HStack {
-                    note(selected?.id.formatted(date: .omitted, time: .standard) ?? "近 2 分钟峰值")
-                    Spacer(minLength: 0)
-                    note("↓ \(Usage.rate(selected?.down ?? samples.map(\.down).max() ?? 0))")
-                    note("↑ \(Usage.rate(selected?.up ?? samples.map(\.up).max() ?? 0))")
-                }
+                NetworkReadout(model: model, label: selected?.id.formatted(date: .omitted, time: .standard) ?? "近 2 分钟峰值",
+                               down: selected?.down ?? samples.map(\.down).max() ?? 0,
+                               up: selected?.up ?? samples.map(\.up).max() ?? 0)
             } else {
                 note(model.pathOffline ? "系统报告网络路径不可用。恢复后将重新采样。" : "正在采样，每 2 秒更新一次。")
             }
@@ -367,7 +365,7 @@ struct MacInsightsView: View {
                             metric("累计上传", ActivityFormatting.bytes(summary.uploaded))
                         }
                         if let down = summary.peakDown, let up = summary.peakUp {
-                            note("区间峰值  ↓ \(Usage.rate(down))   ↑ \(Usage.rate(up))")
+                            NetworkReadout(model: model, label: "区间峰值", down: down, up: up)
                         }
                     } else { note("还没有有效的流量样本。") }
                     HStack {
@@ -443,7 +441,30 @@ private struct ApplicationIcon: View {
     }
 }
 
-private struct NetworkHistoryGraph: View {
+struct NetworkReadout: View {
+    @ObservedObject var model: Monitor
+    let label: String
+    let down: Double
+    let up: Double
+
+    private var pair: some View {
+        HStack(spacing: 12) {
+            Text("↓ \(Usage.rate(down))").foregroundColor(model.mint)
+            Text("↑ \(Usage.rate(up))").foregroundColor(model.sky)
+        }.lineLimit(1).minimumScaleFactor(0.86)
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) { Text(label); Spacer(minLength: 0); pair }.fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 4) { Text(label); pair }
+        }
+        .font(.system(size: 11.5, weight: .medium)).monospacedDigit()
+        .foregroundColor(model.muted).accessibilityElement(children: .combine)
+    }
+}
+
+struct NetworkHistoryGraph: View {
     let samples: [NetworkSample]
     let end: Date
     let tint: Color

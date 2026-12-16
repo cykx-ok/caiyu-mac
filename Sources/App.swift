@@ -368,7 +368,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         guard let button = status.button else { return }
         if model.menuBarNetwork {
             button.image = nil
-            button.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+            button.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
             button.title = model.networkMenuTitle
             button.toolTip = "菜鱼 · \(model.networkConnection.title) · \(button.title)\n右键查看网络波动与流量"
         } else {
