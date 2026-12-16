@@ -77,11 +77,33 @@ enum PondSnapshotAudit {
         model.usage.memory = 61
         model.usage.disk = 57
         model.usage.diskFreeBytes = 212_600_000_000
+        model.usage.setPreviewHistory(
+            cpu: [12, 14, 13, 16, 19, 17, 15, 16, 21, 24, 19, 16],
+            memory: [58, 59, 60, 60, 61, 61, 62, 62, 61, 61, 61, 61],
+            down: [600_000, 900_000, 1_800_000, 2_400_000, 1_200_000, 700_000, 1_500_000, 2_100_000],
+            up: [120_000, 180_000, 220_000, 300_000, 280_000, 180_000, 160_000, 260_000]
+        )
+        model.history = [
+            "https://github.com/cykx-ok/caiyu-mac/releases/latest",
+            "菜鱼 Mac 小助手：硬件与内核、键盘记录、网络状态、应用时长与更顺手的桌面组件。",
+            "今天下午三点评审会，记得带上最新截图。",
+            "swiftc -O -parse-as-library Sources/*.swift -o build/Caiyu",
+            "curl -fsSL https://cykx-ok.github.io/feed.xml | head",
+        ]
+        model.pinned = ["swiftc -O -parse-as-library Sources/*.swift -o build/Caiyu"]
+        model.clipboardSources = [
+            "https://github.com/cykx-ok/caiyu-mac/releases/latest": "Safari",
+            "菜鱼 Mac 小助手：硬件与内核、键盘记录、网络状态、应用时长与更顺手的桌面组件。": "备忘录",
+            "今天下午三点评审会，记得带上最新截图。": "微信",
+            "swiftc -O -parse-as-library Sources/*.swift -o build/Caiyu": "终端",
+            "curl -fsSL https://cykx-ok.github.io/feed.xml | head": "终端",
+        ]
+        model.recording = true
         model.power = Power(health: "95%", cycles: "189", charge: "62%", state: "使用电池")
         model.battery = BatteryReading(voltage: 12_800, current: -1_150, adapter: nil, capacity: 5_505,
                                        design: 6_075, charge: 62, minutes: 248, external: false, charging: false)
         model.display = DisplayReading(brightness: 62, modeHz: 120, maximumHz: 120, builtIn: true)
-        model.fan.preview = FanReading(actual: 1209, minimum: 1199, maximum: 7199, mode: 0, target: 0, count: 1, override: nil)
+        model.fan.preview = FanReading(index: 0, actual: 1209, minimum: 1199, maximum: 7199, mode: 0, target: 0, override: nil)
         model.fan.previewHistory = [1150, 1172, 1166, 1188, 1175, 1196, 1192, 1209]
         model.fan.refresh()
         model.brightnessHistory = BrightnessHistory.preview(now: date)
@@ -161,6 +183,11 @@ enum PondSnapshotAudit {
             model.power = Power(health: "95%", cycles: "189", charge: "62%", state: "使用电池")
             model.battery = BatteryReading(voltage: 12_800, current: -1_150, adapter: nil, capacity: 5_505,
                                            design: 6_075, charge: 62, minutes: 248, external: false, charging: false)
+            let clipboardSize = Dashboard.size(for: AppPage.clipboard)
+            try save(Dashboard(model: model, page: .constant(AppPage.clipboard), pondTab: .constant(0))
+                .environment(\.pondStaticPreview, true), width: clipboardSize.width, height: clipboardSize.height,
+                to: output.appendingPathComponent("\(theme)-clipboard.png"))
+            total += 1
             let settingsSize = Dashboard.size(for: AppPage.battery)
             model.permissions.configurePreview(states: [
                 .inputMonitoring: .granted, .accessibility: .granted,
@@ -170,23 +197,75 @@ enum PondSnapshotAudit {
                 .environment(\.pondStaticPreview, true), width: settingsSize.width, height: settingsSize.height,
                 to: output.appendingPathComponent("\(theme)-insights-settings.png"))
             total += 1
+            let savedApps = model.menuBarOrganizerApps
+            let savedHidden = model.menuBarOrganizerHiddenApps
+            let savedEnabled = model.menuBarOrganizerEnabled
+            let savedNative = model.menuBarOrganizerNative
+            let savedNeeds = model.menuBarOrganizerNeedsApplications
+            let savedMessage = model.menuBarOrganizerMessage
+            model.menuBarOrganizerApps = [
+                MenuBarAppItem(bundleIdentifier: "com.tencent.xinWeChat", name: "微信", itemCount: 1),
+                MenuBarAppItem(bundleIdentifier: "com.caiyu.calendar", name: "菜鱼日历小助手", itemCount: 2),
+                MenuBarAppItem(bundleIdentifier: "com.caiyu.weather", name: "天气", itemCount: 1),
+                MenuBarAppItem(bundleIdentifier: "com.caiyu.music", name: "音乐", itemCount: 1),
+                MenuBarAppItem(bundleIdentifier: "com.caiyu.terminal", name: "终端", itemCount: 1),
+            ]
+            model.menuBarOrganizerHiddenApps = ["com.tencent.xinWeChat", "com.caiyu.calendar", "com.caiyu.music"]
+            model.menuBarOrganizerEnabled = true
+            model.setMenuBarOrganizerCollapsed(true)
+            model.menuBarOrganizerNative = true
+            model.menuBarOrganizerNeedsApplications = false
+            model.menuBarOrganizerMessage = ""
+            let menuBarSize = Dashboard.size(for: AppPage.menuBar)
+            try save(Dashboard(model: model, page: .constant(AppPage.menuBar), pondTab: .constant(0))
+                .environment(\.pondStaticPreview, true), width: menuBarSize.width, height: menuBarSize.height,
+                to: output.appendingPathComponent("\(theme)-menubar.png"))
+            total += 1
+            model.menuBarOrganizerApps = savedApps
+            model.menuBarOrganizerHiddenApps = savedHidden
+            model.menuBarOrganizerEnabled = savedEnabled
+            model.setMenuBarOrganizerCollapsed(false)
+            model.menuBarOrganizerNative = savedNative
+            model.menuBarOrganizerNeedsApplications = savedNeeds
+            model.menuBarOrganizerMessage = savedMessage
             model.widgets = .preview
             let widgetSize = Dashboard.size(for: AppPage.widgets)
             try save(Dashboard(model: model, page: .constant(AppPage.widgets), pondTab: .constant(0))
                 .environment(\.pondStaticPreview, true), width: widgetSize.width, height: widgetSize.height,
                 to: output.appendingPathComponent("\(theme)-widgets-center.png"))
             total += 1
-            let labSize = Dashboard.size(for: AppPage.lab)
             for (tool, label) in [(LabTool.wifi, "wifi"), (.windows, "windows"), (.screenshot, "screenshot")] {
                 model.labTool = tool
-                try save(Dashboard(model: model, page: .constant(AppPage.lab), pondTab: .constant(0))
+                let page = AppPage.forLabTool(tool)
+                let labSize = Dashboard.size(for: page)
+                try save(Dashboard(model: model, page: .constant(page), pondTab: .constant(0))
                     .environment(\.pondStaticPreview, true), width: labSize.width, height: labSize.height,
                     to: output.appendingPathComponent("\(theme)-lab-\(label).png"))
                 total += 1
             }
             model.labTool = .wifi
+            let fanSize = Dashboard.size(for: AppPage.fan)
+            try save(Dashboard(model: model, page: .constant(AppPage.fan), pondTab: .constant(0))
+                .environment(\.pondStaticPreview, true), width: fanSize.width, height: fanSize.height,
+                to: output.appendingPathComponent("\(theme)-fan.png"))
+            total += 1
+            let overview = CommandCenterModel.previewModel()
+            try save(CommandCenterView(model: overview, monitor: model, fixedDate: date)
+                .environment(\.pondStaticPreview, true), width: 1280, height: 760,
+                to: output.appendingPathComponent("\(theme)-command-center.png"))
+            total += 1
+            overview.layoutMode = .list
+            overview.sort = .app
+            overview.cursor = 1
+            try save(CommandCenterView(model: overview, monitor: model, fixedDate: date)
+                .environment(\.pondStaticPreview, true), width: 1280, height: 760,
+                to: output.appendingPathComponent("\(theme)-command-center-list.png"))
+            total += 1
+            overview.layoutMode = .grid
+            overview.sort = .recent
+            overview.cursor = 0
             let hardwareSize = Dashboard.size(for: AppPage.hardware)
-            for (tab, label) in [(HardwareTab.kernel, "kernel"), (.screen, "screen"), (.clicks, "clicks"), (.fan, "fan"), (.temp, "temp")] {
+            for (tab, label) in [(HardwareTab.kernel, "kernel"), (.screen, "screen"), (.clicks, "clicks"), (.temp, "temp")] {
                 model.hardwareTab = tab
                 try save(Dashboard(model: model, page: .constant(AppPage.hardware), pondTab: .constant(0))
                     .environment(\.pondStaticPreview, true), width: hardwareSize.width, height: hardwareSize.height,
@@ -241,7 +320,7 @@ enum PondSnapshotAudit {
                 .screenRecording: .notRequested, .notifications: .notRequested,
             ], step: 0)
         }
-        print("PASS: \(total) isolated screenshots (276pt/356pt, day/deep sea, keyboard log, hardware/kernel/screen/clicks, battery wired/unwired, widget center, lab and onboarding): \(output.path)")
+        print("PASS: \(total) isolated screenshots (276pt/356pt, day/deep sea, keyboard log, hardware/kernel/screen/clicks, battery wired/unwired, widget center, lab, overview and onboarding): \(output.path)")
     }
 
     private static func panel(_ model: Monitor, date: Date, tab: Int) -> some View {

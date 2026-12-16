@@ -105,13 +105,27 @@ enum ScreenshotImageCodec {
     }
 }
 
+enum ScreenshotCaptureMode: String, CaseIterable {
+    case region = "区域截图"
+    case window = "窗口截图"
+    case fullScreen = "全屏截图"
+}
+
 enum ScreenshotCapture {
-    static func region() -> Result<ShotImage, ScreenshotFailure> {
+    static func arguments(for mode: ScreenshotCaptureMode, path: String) -> [String] {
+        switch mode {
+        case .region: return ["-i", "-x", path]
+        case .window: return ["-i", "-w", "-x", path]
+        case .fullScreen: return ["-x", path]
+        }
+    }
+
+    static func capture(_ mode: ScreenshotCaptureMode) -> Result<ShotImage, ScreenshotFailure> {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("caiyu-capture-\(UUID().uuidString).png")
         defer { try? FileManager.default.removeItem(at: url) }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-        process.arguments = ["-i", "-x", url.path]
+        process.arguments = arguments(for: mode, path: url.path)
         process.standardOutput = Pipe()
         process.standardError = Pipe()
         do {
@@ -129,6 +143,8 @@ enum ScreenshotCapture {
         }
         return .success(shot)
     }
+
+    static func region() -> Result<ShotImage, ScreenshotFailure> { capture(.region) }
 }
 
 enum LocalOCR {
@@ -351,19 +367,25 @@ final class ScreenshotLabModel: ObservableObject {
     @Published private(set) var capturing = false
     @Published private(set) var recognizing = false
     let preview: Bool
+    static let shared = ScreenshotLabModel()
+
     private let board: NSPasteboard
-    private let captureRunner: () -> Result<ShotImage, ScreenshotFailure>
-    private let copyText: (String) -> Void
-    private let imageCopied: () -> Void
+    private let captureRunner: (ScreenshotCaptureMode) -> Result<ShotImage, ScreenshotFailure>
+    var copyText: (String) -> Void
+    var imageCopied: () -> Void
 
     init(preview: Bool = false,
          board: NSPasteboard = .general,
          captureRunner: (() -> Result<ShotImage, ScreenshotFailure>)? = nil,
+         captureModeRunner: ((ScreenshotCaptureMode) -> Result<ShotImage, ScreenshotFailure>)? = nil,
          copyText: @escaping (String) -> Void = { _ in },
          imageCopied: @escaping () -> Void = {}) {
         self.preview = preview
         self.board = board
-        self.captureRunner = captureRunner ?? { ScreenshotCapture.region() }
+        self.captureRunner = captureModeRunner ?? { mode in
+            if let captureRunner { return captureRunner() }
+            return ScreenshotCapture.capture(mode)
+        }
         self.copyText = copyText
         self.imageCopied = imageCopied
         if preview {
@@ -373,20 +395,32 @@ final class ScreenshotLabModel: ObservableObject {
         }
     }
 
-    func captureRegion() {
+    func capture(_ mode: ScreenshotCaptureMode, pin: Bool = false) {
         guard !preview, !capturing else { return }
         capturing = true
-        message = "正在等待区域截图…"
+        switch mode {
+        case .region: message = "正在等待区域截图…"
+        case .window: message = "请点击要截取的窗口…"
+        case .fullScreen: message = "正在截取当前屏幕…"
+        }
         let runner = captureRunner
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = runner()
+            let result = runner(mode)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.capturing = false
                 self.accept(result)
+                if pin, case .success = result { _ = self.pinCurrent() }
             }
         }
     }
+
+    func captureRegion() { capture(.region) }
+    func captureWindow() { capture(.window) }
+    func captureFullScreen() { capture(.fullScreen) }
+
+    /// 全局快捷键：区域截图成功后自动钉到桌面（图片仍只保存在内存）。
+    func captureRegionAndPin() { capture(.region, pin: true) }
 
     func readClipboardImage() {
         guard !preview else { message = "示例模式不读取剪贴板。"; return }
@@ -463,17 +497,20 @@ struct ScreenshotLabView: View {
 
     init(model: Monitor) {
         self.model = model
-        let preview = model.pond.isPreview
-        _lab = StateObject(wrappedValue: ScreenshotLabModel(
-            preview: preview,
-            copyText: { [weak model] text in model?.copyWithoutHistory(text) },
-            imageCopied: { [weak model] in model?.syncClipboardChangeCount() }
-        ))
+        if model.pond.isPreview {
+            _lab = StateObject(wrappedValue: ScreenshotLabModel(preview: true))
+        } else {
+            let shared = ScreenshotLabModel.shared
+            shared.copyText = { [weak model] text in model?.copyWithoutHistory(text) }
+            shared.imageCopied = { [weak model] in model?.syncClipboardChangeCount() }
+            _lab = StateObject(wrappedValue: shared)
+        }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             captureCard
+            hotkeyCard
             if let shot = lab.current {
                 previewCard(shot)
             } else {
@@ -506,9 +543,25 @@ struct ScreenshotLabView: View {
                 .buttonStyle(PondActionStyle(model: model, prominent: true))
                 .disabled(lab.capturing || lab.preview)
                 Button {
+                    lab.captureWindow()
+                } label: {
+                    Label("窗口截图", systemImage: "macwindow.on.rectangle").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(PondActionStyle(model: model))
+                .disabled(lab.capturing || lab.preview)
+            }
+            HStack(spacing: 8) {
+                Button {
+                    lab.captureFullScreen()
+                } label: {
+                    Label("全屏截图", systemImage: "rectangle.dashed").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(PondActionStyle(model: model))
+                .disabled(lab.capturing || lab.preview)
+                Button {
                     lab.readClipboardImage()
                 } label: {
-                    Label("读取剪贴板图片", systemImage: "photo.on.rectangle").frame(maxWidth: .infinity)
+                    Label("剪贴板图片", systemImage: "photo.on.rectangle").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(PondActionStyle(model: model))
                 .disabled(lab.preview)
@@ -518,8 +571,18 @@ struct ScreenshotLabView: View {
                     .foregroundColor(lab.message.contains("失败") || lab.message.contains("没有") || lab.message.contains("敏感") ? model.pondWarmInk : model.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text("区域截图使用系统交互截屏，需要屏幕录制权限；取消不会复制上一张。只有点「读取剪贴板图片」时才会读取剪贴板图片。")
+            Text("区域与窗口截图使用系统交互截屏，全屏截图直接捕获当前主屏，均需要屏幕录制权限；取消不会复制上一张。只有点「剪贴板图片」时才会读取剪贴板图片。")
                 .font(.system(size: 11)).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
+        }
+        .caiyuCard(model, shadow: false)
+    }
+
+    private var hotkeyCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("截图快捷键", systemImage: "keyboard").font(.system(size: 13, weight: .semibold))
+            ShortcutRecorderRow(model: model, action: .regionCapture)
+            Text("快捷键在应用退到菜单栏或后台时也生效：按一下直接进入系统区域截图，松开鼠标后自动钉到桌面。区域截图需要屏幕录制权限。")
+                .font(.system(size: 10.5)).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
         }
         .caiyuCard(model, shadow: false)
     }
@@ -562,7 +625,7 @@ struct ScreenshotLabView: View {
     private var emptyCard: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text("还没有截图").font(.system(size: 13, weight: .semibold))
-            Text("点「区域截图」截取一块屏幕，或复制一张图片后点「读取剪贴板图片」。成功后可以钉到桌面、复制，或在本机识别文字。")
+            Text("点「区域截图」「窗口截图」或「全屏截图」截取画面，或复制一张图片后点「剪贴板图片」。成功后可以钉到桌面、复制，或在本机识别文字。")
                 .font(.system(size: 12)).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
         }
         .caiyuCard(model, shadow: false)
@@ -653,6 +716,9 @@ enum ScreenshotLabCheck {
         ])
         precondition(assembled == "left\nright\nsecond line")
 
+        precondition(ScreenshotCapture.arguments(for: .region, path: "/tmp/a.png") == ["-i", "-x", "/tmp/a.png"])
+        precondition(ScreenshotCapture.arguments(for: .window, path: "/tmp/a.png") == ["-i", "-w", "-x", "/tmp/a.png"])
+        precondition(ScreenshotCapture.arguments(for: .fullScreen, path: "/tmp/a.png") == ["-x", "/tmp/a.png"])
         let preview = ScreenshotLabModel(preview: true)
         precondition(preview.current != nil && !preview.ocrText.isEmpty && !preview.pinCurrent())
         preview.readClipboardImage()
@@ -665,6 +731,6 @@ enum ScreenshotLabCheck {
         precondition(model.current == nil && model.message.contains("没有"))
         model.copyImage()
         precondition(pasteboard.types == nil || pasteboard.data(forType: .png) == nil)
-        print("Screenshot checks passed: explicit clipboard image, sensitive marker, PNG roundtrip, OCR line ordering, preview isolation")
+        print("Screenshot checks passed: region/window/full-screen args, explicit clipboard image, sensitive marker, PNG roundtrip, OCR line ordering, preview isolation")
     }
 }

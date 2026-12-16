@@ -20,6 +20,7 @@ protocol WindowDriver: AnyObject {
     func minimized(of element: AXUIElement, pid: pid_t) -> Bool?
     func setFrame(_ frame: CGRect, of element: AXUIElement, pid: pid_t) -> Bool
     func setMinimized(_ value: Bool, of element: AXUIElement, pid: pid_t) -> Bool
+    func close(_ element: AXUIElement, pid: pid_t) -> Bool
     func activate(pid: pid_t)
     func raise(_ element: AXUIElement, pid: pid_t)
     func visibleFrames() -> [CGRect]
@@ -49,6 +50,23 @@ private struct WindowRestoreEntry {
 enum WindowSort: String, CaseIterable {
     case front = "前台顺序"
     case app = "按应用"
+}
+
+/// 单窗口贴靠，类似 Rectangle 的基础四档；不需要全局快捷键，先在窗口页显式选择。
+enum WindowSnap: String, CaseIterable {
+    case left = "左半屏"
+    case right = "右半屏"
+    case maximize = "最大化"
+    case center = "居中"
+
+    var icon: String {
+        switch self {
+        case .left: return "rectangle.lefthalf.inset.filled"
+        case .right: return "rectangle.righthalf.inset.filled"
+        case .maximize: return "rectangle.inset.filled"
+        case .center: return "rectangle.center.inset.filled"
+        }
+    }
 }
 
 /// Screen geometry in Accessibility coordinates (origin at the primary display's
@@ -83,6 +101,24 @@ enum WindowLayout {
             return (screen, area > 0 ? 1_000_000_000 + area : -sqrt(dx * dx + dy * dy))
         }
         return ranked.max { $0.1 < $1.1 }?.0
+    }
+
+    static func snap(_ action: WindowSnap, current: CGRect, visible: CGRect, gap: CGFloat = gap) -> CGRect {
+        let inner = visible.insetBy(dx: gap, dy: gap)
+        switch action {
+        case .left:
+            let width = floor((inner.width - gap) / 2)
+            return CGRect(x: inner.minX, y: inner.minY, width: max(minimumWindowWidth, width), height: inner.height)
+        case .right:
+            let width = floor((inner.width - gap) / 2)
+            return CGRect(x: inner.maxX - width, y: inner.minY, width: max(minimumWindowWidth, width), height: inner.height)
+        case .maximize:
+            return inner
+        case .center:
+            let width = min(max(minimumWindowWidth, current.width), inner.width * 0.72)
+            let height = min(max(minimumWindowHeight, current.height), inner.height * 0.8)
+            return CGRect(x: inner.midX - width / 2, y: inner.midY - height / 2, width: width, height: height)
+        }
     }
 
     static func sideBySide(in visible: CGRect, gap: CGFloat = gap) -> (left: CGRect, right: CGRect) {
@@ -233,10 +269,15 @@ final class AXWindowDriver: WindowDriver {
         var apps = NSWorkspace.shared.runningApplications.filter {
             $0.processIdentifier != ownPID && !$0.isTerminated && $0.activationPolicy == .regular
         }
+        // 最近激活过的应用排在前面（AltTab 风格的 MRU 顺序），前台应用永远第一。
+        let recency = AppRecency.shared.snapshot()
         apps.sort { a, b in
             let aFront = a.processIdentifier == frontPID
             let bFront = b.processIdentifier == frontPID
             if aFront != bFront { return aFront }
+            let aRank = recency.firstIndex(of: a.processIdentifier) ?? Int.max
+            let bRank = recency.firstIndex(of: b.processIdentifier) ?? Int.max
+            if aRank != bRank { return aRank < bRank }
             return (a.localizedName ?? "").localizedCaseInsensitiveCompare(b.localizedName ?? "") == .orderedAscending
         }
         var result: [WindowSnapshot] = []
@@ -279,6 +320,11 @@ final class AXWindowDriver: WindowDriver {
         AXUIElementSetAttributeValue(element, kAXMinimizedAttribute as CFString, value ? kCFBooleanTrue : kCFBooleanFalse) == .success
     }
 
+    func close(_ element: AXUIElement, pid: pid_t) -> Bool {
+        guard let raw = attribute(element, kAXCloseButtonAttribute), CFGetTypeID(raw) == AXUIElementGetTypeID() else { return false }
+        return AXUIElementPerformAction((raw as! AXUIElement), kAXPressAction as CFString) == .success
+    }
+
     func activate(pid: pid_t) {
         NSRunningApplication(processIdentifier: pid)?.activate(options: [.activateIgnoringOtherApps])
     }
@@ -306,7 +352,9 @@ final class WindowWorkspace: ObservableObject {
     @Published var cursor = 0
     @Published private(set) var restoreCount = 0
     @Published private(set) var loading = false
+    @Published private(set) var usageSnapshot: ProcessSnapshot = .empty
     let preview: Bool
+    private(set) var autoActive = false
 
     static let shared = WindowWorkspace(driver: AXWindowDriver())
     static let previewWorkspace: WindowWorkspace = {
@@ -317,12 +365,29 @@ final class WindowWorkspace: ObservableObject {
     }()
 
     private let driver: WindowDriver
+    private let sampler = ProcessSampler()
     private var restoreEntries: [WindowRestoreEntry] = []
+    private var autoTimer: Timer?
+    private var autoTicks = 0
 
     init(driver: WindowDriver, preview: Bool = false) {
         self.driver = driver
         self.preview = preview
         self.trusted = preview || driver.isTrusted
+        if preview { usageSnapshot = ProcessPreview.snapshot }
+    }
+
+    private func makeWindows(_ snapshots: [WindowSnapshot]) -> [ManagedWindow] {
+        snapshots.map { item in
+            ManagedWindow(element: item.element, pid: item.pid, appName: item.appName, title: item.title,
+                          frame: item.frame, minimized: item.minimized, frontmostApp: item.frontmostApp, order: item.order)
+        }
+    }
+
+    /// 窗口行显示的 CPU / 内存来自所属应用的实时进程快照。
+    func usage(for window: ManagedWindow) -> AppUsage? {
+        if let direct = usageSnapshot.app(forPID: window.pid) { return direct }
+        return usageSnapshot.app(named: window.appName)
     }
 
     private func sample() {
@@ -369,7 +434,7 @@ final class WindowWorkspace: ObservableObject {
         trusted = preview || driver.isTrusted
     }
 
-    func read() {
+    func read(auto: Bool = false) {
         message = ""
         refreshPermission()
         guard trusted else {
@@ -385,10 +450,7 @@ final class WindowWorkspace: ObservableObject {
             message = "没有读取到其他应用的常规窗口。"
             return
         }
-        windows = snapshots.map { item in
-            ManagedWindow(element: item.element, pid: item.pid, appName: item.appName, title: item.title,
-                          frame: item.frame, minimized: item.minimized, frontmostApp: item.frontmostApp, order: item.order)
-        }
+        windows = makeWindows(snapshots)
         restoreEntries = windows.map {
             WindowRestoreEntry(restoreKey: $0.restoreKey, element: $0.element, pid: $0.pid,
                                originalFrame: $0.frame, originalMinimized: $0.minimized)
@@ -397,7 +459,74 @@ final class WindowWorkspace: ObservableObject {
         selection = []
         query = ""
         cursor = 0
-        message = "已读取 \(windows.count) 个窗口；只显示切换、并排、临时收起和恢复动作，不会关闭窗口。"
+        usageSnapshot = preview ? ProcessPreview.snapshot : sampler.sample()
+        message = auto
+            ? "已自动显示 \(windows.count) 个窗口 · CPU / 内存每 2 秒刷新"
+            : "已刷新 \(windows.count) 个窗口 · CPU / 内存每 2 秒刷新"
+    }
+
+    /// 进入窗口页即自动读取窗口与资源；停留期间每 2 秒刷新 CPU / 内存，
+    /// 每 6 秒检查一次窗口列表是否有变化。离开页面立即停止并清空。
+    func beginAutoRefresh() {
+        if preview {
+            usageSnapshot = ProcessPreview.snapshot
+            return
+        }
+        guard !autoActive else { return }
+        autoActive = true
+        autoTicks = 0
+        refreshPermission()
+        if trusted {
+            read(auto: true)
+        } else {
+            clearTitles()
+            message = "需要辅助功能权限才能自动显示窗口名称、CPU 与内存。开启后会自动读取，无需再点按钮。"
+        }
+        let timer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in self?.autoTick() }
+        RunLoop.main.add(timer, forMode: .common)
+        autoTimer = timer
+    }
+
+    func endAutoRefresh() {
+        autoActive = false
+        autoTimer?.invalidate()
+        autoTimer = nil
+        autoTicks = 0
+        if !preview {
+            usageSnapshot = .empty
+            sampler.reset()
+        }
+    }
+
+    private func autoTick() {
+        guard autoActive, !preview else { return }
+        if !trusted {
+            refreshPermission()
+            if trusted { read(auto: true) }
+            return
+        }
+        usageSnapshot = sampler.sample()
+        autoTicks += 1
+        guard autoTicks % 3 == 0 else { return }
+        let snapshots = driver.readWindows()
+        guard !snapshots.isEmpty else {
+            if !windows.isEmpty { clearTitles(); message = "没有读取到其他应用的常规窗口。" }
+            return
+        }
+        func signature(_ pid: pid_t, _ title: String, _ minimized: Bool, _ frame: CGRect) -> String {
+            "\(pid)\u{1f}\(title)\u{1f}\(minimized)\u{1f}\(Int(frame.width))x\(Int(frame.height))"
+        }
+        let oldKeys = windows.map { signature($0.pid, $0.title, $0.minimized, $0.frame) }
+        let newKeys = snapshots.map { signature($0.pid, $0.title, $0.minimized, $0.frame) }
+        guard newKeys != oldKeys else { return }
+        let selectedKeys = selection.compactMap { id in
+            windows.first { $0.id == id }.map { "\($0.pid)\u{1f}\($0.title)" }
+        }
+        windows = makeWindows(snapshots)
+        selection = selectedKeys.compactMap { key in
+            windows.first { "\($0.pid)\u{1f}\($0.title)" == key }?.id
+        }
+        cursor = filtered.isEmpty ? 0 : min(cursor, filtered.count - 1)
     }
 
     /// Leaves no titles, search text or window rows behind. Restore coordinates
@@ -531,6 +660,40 @@ final class WindowWorkspace: ObservableObject {
         message = "已并排：「\(first.appName)」在左，「\(second.appName)」在右。可一键恢复原始位置。"
     }
 
+    func snapSelected(_ action: WindowSnap) {
+        message = ""
+        guard trusted || preview else {
+            message = "需要辅助功能权限才能贴靠窗口。"
+            return
+        }
+        guard selection.count == 1, let window = window(for: selection[0]) else {
+            message = "先在窗口左侧点「＋」选中 1 个窗口，再选择贴靠方式。"
+            return
+        }
+        guard let current = driver.frame(of: window.element, pid: window.pid) else {
+            message = "这个窗口已关闭或无响应。"
+            return
+        }
+        let screens = driver.visibleFrames()
+        guard let screen = WindowLayout.targetVisibleFrame(for: current, in: screens) else {
+            message = "没有可用的屏幕可见区域。"
+            return
+        }
+        let target = WindowLayout.snap(action, current: current, visible: screen)
+        if window.minimized {
+            _ = driver.setMinimized(false, of: window.element, pid: window.pid)
+        }
+        guard driver.setFrame(target, of: window.element, pid: window.pid) else {
+            message = "这个窗口拒绝贴靠调整。"
+            return
+        }
+        if let index = windows.firstIndex(where: { $0.id == window.id }) {
+            windows[index].frame = target
+            windows[index].minimized = false
+        }
+        message = "已把「\(window.appName)」贴到\(action.rawValue)。可用「恢复原始位置」还原。"
+    }
+
     func restoreOriginalPositions() {
         guard !restoreEntries.isEmpty else {
             message = "还没有可恢复的原始位置，请先读取窗口。"
@@ -623,6 +786,13 @@ final class PreviewWindowDriver: WindowDriver {
         return true
     }
 
+    func close(_ element: AXUIElement, pid: pid_t) -> Bool {
+        guard let index = windows.firstIndex(where: { $0.pid == pid && CFEqual($0.element, element) })
+            ?? windows.firstIndex(where: { $0.pid == pid }) else { return false }
+        windows.remove(at: index)
+        return true
+    }
+
     func activate(pid: pid_t) { frontPID = pid }
     func raise(_ element: AXUIElement, pid: pid_t) {}
     func visibleFrames() -> [CGRect] { visible }
@@ -645,6 +815,7 @@ struct WindowLabView: View {
             headerCard
             if !workspace.trusted {
                 permissionCard
+                quickSwitchCard
             } else {
                 actionCard
                 if workspace.windows.isEmpty {
@@ -653,20 +824,29 @@ struct WindowLabView: View {
                     searchCard
                     list
                 }
+                quickSwitchCard
             }
             note
         }
-        .onAppear { workspace.refreshPermission() }
-        .onDisappear { if !workspace.preview { workspace.clearTitles() } }
+        .onAppear { workspace.beginAutoRefresh() }
+        .onDisappear {
+            workspace.endAutoRefresh()
+            if !workspace.preview { workspace.clearTitles() }
+        }
         .onChange(of: model.popoverVisible) { visible in
-            if !visible && !workspace.preview { workspace.clearTitles() }
+            if visible {
+                workspace.beginAutoRefresh()
+            } else {
+                workspace.endAutoRefresh()
+                if !workspace.preview { workspace.clearTitles() }
+            }
         }
     }
 
     private var headerCard: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Label("窗口标签管理", systemImage: "rectangle.stack").font(.system(size: 15, weight: .semibold))
+                Label("窗口切换", systemImage: "rectangle.stack").font(.system(size: 15, weight: .semibold))
                 Spacer(minLength: 4)
                 if workspace.preview {
                     Text("示例").font(.system(size: 11, weight: .medium)).foregroundColor(model.apricot)
@@ -674,10 +854,46 @@ struct WindowLabView: View {
                     Text("可恢复 \(workspace.restoreCount)").font(.system(size: 11, weight: .medium)).foregroundColor(model.mint)
                 }
             }
-            Text("把已打开的窗口放在一处：搜索、切换、并排、临时收起，再一键恢复原始位置。")
-                .font(.system(size: 12)).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
-            Text("只在点「读取窗口」后读取其他应用的窗口标题与位置；标题不会写入历史，离开本页即清空，不自动关闭窗口。")
-                .font(.system(size: 11)).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
+            Text("点本页即自动读取各窗口的标题、位置与所属应用的 CPU / 内存，每 2 秒刷新；可搜索、切换、并排、临时收起并一键恢复原始位置。离开本页或关闭面板即清空，不读写窗口内容。")
+                .font(.system(size: 11.5)).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
+        }
+        .caiyuCard(model, shadow: false)
+    }
+
+    private var quickSwitchCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Label("快速切换", systemImage: "keyboard").font(.system(size: 13, weight: .semibold))
+                Spacer(minLength: 4)
+                Button {
+                    CommandCenterController.shared.show()
+                } label: {
+                    Label("全景调度台", systemImage: "rectangle.3.group")
+                        .font(.system(size: 11, weight: .semibold))
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .foregroundColor(model.apricot)
+                        .background(model.apricot.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(model.pond.isPreview)
+                .help("打开全屏全景调度台（⌥Space）")
+                Button {
+                    WindowSwitcherController.shared.trigger(forward: true)
+                } label: {
+                    Label("切换面板", systemImage: "rectangle.on.rectangle")
+                        .font(.system(size: 11, weight: .semibold))
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .foregroundColor(model.mint)
+                        .background(model.mint.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(model.pond.isPreview)
+                .help("打开 AltTab 风格的窗口切换面板")
+            }
+            ShortcutRecorderRow(model: model, action: .windowSwitcher)
+            ShortcutRecorderRow(model: model, action: .commandCenter)
+            Text("⌥Tab 呼出切换面板：最近使用排前、可直接输入筛选、↑↓ 选择、回车切换，⌘A 只看当前应用；⌥Space 打开全屏全景调度台，一次看窗口与 CPU / 内存。标题只在面板打开期间留在内存。")
+                .font(.system(size: 10.5)).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
         }
         .caiyuCard(model, shadow: false)
     }
@@ -697,7 +913,11 @@ struct WindowLabView: View {
                 .buttonStyle(PondActionStyle(model: model))
                 Button {
                     workspace.refreshPermission()
-                    if workspace.trusted { workspace.setMessage("权限已就绪，点击「读取窗口」开始。") }
+                    if workspace.trusted {
+                        workspace.read(auto: true)
+                    } else {
+                        workspace.setMessage("仍未检测到辅助功能权限；开启后再点「重新检查」。")
+                    }
                 } label: { Label("重新检查", systemImage: "arrow.clockwise").frame(maxWidth: .infinity) }
                 .buttonStyle(PondActionStyle(model: model))
             }
@@ -713,10 +933,10 @@ struct WindowLabView: View {
                     workspace.read()
                     DispatchQueue.main.async { searchFocused = true }
                 } label: {
-                    Label(workspace.windows.isEmpty ? "读取窗口" : "重新读取", systemImage: "rectangle.and.text.magnifyingglass")
+                    Label("刷新窗口", systemImage: "arrow.clockwise")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(PondActionStyle(model: model, prominent: workspace.windows.isEmpty))
+                .buttonStyle(PondActionStyle(model: model))
                 .disabled(workspace.loading)
                 .zIndex(1)
                 Button {
@@ -727,6 +947,11 @@ struct WindowLabView: View {
                 }
                 .buttonStyle(PondActionStyle(model: model))
                 .disabled(workspace.restoreCount == 0)
+            }
+            HStack(spacing: 5) {
+                Circle().fill(model.mint).frame(width: 6, height: 6)
+                Text(workspace.preview ? "示例资源数据 · 不读取真实窗口" : "自动读取已开启 · 每 2 秒刷新 CPU / 内存 · 窗口变化自动更新")
+                    .font(.system(size: 10.5)).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
             }
             if !workspace.message.isEmpty && workspace.windows.isEmpty { statusText }
         }
@@ -742,7 +967,7 @@ struct WindowLabView: View {
     private var emptyCard: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("所有窗口，一处管理").font(.system(size: 13, weight: .semibold))
-            Text("点击「读取窗口」查看当前应用窗口。支持按应用、标题搜索，例如 app:终端、-Safari、\"设计规范\"、/pdf|md/。")
+            Text("点顶部「窗口」后会自动显示各窗口的应用、标题、CPU 与内存；打开应用窗口后会自动出现。支持按应用、标题搜索，例如 app:终端、-Safari、\"设计规范\"、/pdf|md/。")
                 .font(.system(size: 12)).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
             Text(workspace.preview ? "当前为隔离示例，不访问真实窗口。" : "没有辅助功能权限时只显示本说明，不影响其他功能。")
                 .font(.system(size: 11)).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
@@ -790,10 +1015,36 @@ struct WindowLabView: View {
                         .buttonStyle(PondActionStyle(model: model, prominent: true))
                         .accessibilityHint("把第一个窗口放左边，第二个放右边；第二个拒绝时回滚")
                 }
-            } else if workspace.selection.count == 1 {
-                Text("已选 1 个窗口，再选一个即可并排比较。").font(.system(size: 11)).foregroundColor(model.muted)
+            } else if workspace.selection.count == 1, let selected = workspace.window(for: workspace.selection[0]) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 5) {
+                        Text("贴靠「\(selected.appName)」").font(.system(size: 11, weight: .semibold)).foregroundColor(model.mint).lineLimit(1)
+                        Spacer(minLength: 2)
+                        Text("或再选一个并排").font(.system(size: 10)).foregroundColor(model.muted)
+                    }
+                    HStack(spacing: 5) {
+                        ForEach(WindowSnap.allCases, id: \.self) { snap in
+                            Button {
+                                workspace.snapSelected(snap)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: snap.icon).font(.system(size: 10, weight: .semibold))
+                                    Text(snap.rawValue).font(.system(size: 10.5, weight: .medium))
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                                .foregroundColor(model.ink.opacity(0.88))
+                                .background(model.surface.opacity(0.8), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(model.hairline, lineWidth: 1))
+                            }
+                            .buttonStyle(CaiyuPressStyle(scale: 0.97))
+                            .help("把「\(selected.appName)」\(snap.rawValue)")
+                            .accessibilityLabel("把 \(selected.appName) \(snap.rawValue)")
+                        }
+                    }
+                }
             }
-            if !workspace.message.isEmpty { statusText }
+            if !workspace.message.isEmpty && !workspace.message.hasPrefix("已自动显示") && !workspace.message.hasPrefix("已刷新") { statusText }
         }
         .caiyuCard(model, shadow: false)
     }
@@ -839,6 +1090,7 @@ struct WindowLabView: View {
         let position = workspace.selectionPosition(window.id)
         let isCursor = workspace.cursor == index && listFocused
         let screen = WindowLayout.screenName(for: window.frame, screens: NSScreen.screens)
+        let usage = workspace.usage(for: window)
         return HStack(alignment: .top, spacing: 7) {
             Button {
                 workspace.toggleSelection(window)
@@ -857,6 +1109,9 @@ struct WindowLabView: View {
             Button {
                 workspace.switchTo(window)
             } label: {
+                HStack(alignment: .top, spacing: 7) {
+                Image(nsImage: appIcon(window.pid))
+                    .resizable().interpolation(.high).frame(width: 22, height: 22).padding(.top, 1)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 5) {
                         Text(window.appName).font(.system(size: 11, weight: .semibold)).foregroundColor(model.mint).lineLimit(1)
@@ -873,14 +1128,20 @@ struct WindowLabView: View {
                     }
                     Text(window.title).font(.system(size: 12.5, weight: .medium)).lineLimit(2)
                         .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-                    Text("\(screen ?? "未知屏幕") · \(Int(window.frame.width))×\(Int(window.frame.height))")
-                        .font(.system(size: 10).monospacedDigit()).foregroundColor(model.muted).lineLimit(1)
+                    HStack(spacing: 4) {
+                        Text("\(screen ?? "未知屏幕") · \(Int(window.frame.width))×\(Int(window.frame.height))")
+                            .font(.system(size: 9.5).monospacedDigit()).foregroundColor(model.muted).lineLimit(1)
+                        Spacer(minLength: 2)
+                        resourceChip(icon: "cpu", text: usage?.cpuText ?? "—", tint: model.mint, help: usage == nil ? "尚未采样到所属应用 CPU" : "所属应用实时 CPU（同应用多窗口共用）")
+                        resourceChip(icon: "memorychip", text: usage?.memoryText ?? "—", tint: model.sky, help: usage == nil ? "尚未采样到所属应用内存" : "所属应用实时内存（同应用多窗口共用）")
+                    }
+                }
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("切换到 \(window.appName)，\(window.title)")
-            .help("切换到 \(window.appName) · \(window.title)")
+            .accessibilityLabel("切换到 \(window.appName)，\(window.title)，CPU \(usage?.cpuText ?? "未知")，内存 \(usage?.memoryText ?? "未知")")
+            .help("切换到 \(window.appName) · \(window.title)\nCPU \(usage?.cpuText ?? "—") · 内存 \(usage?.memoryText ?? "—")（所属应用）")
 
             Button {
                 workspace.hide(window)
@@ -899,6 +1160,11 @@ struct WindowLabView: View {
         .onHover { inside in hoveredID = inside ? window.id : (hoveredID == window.id ? nil : hoveredID) }
     }
 
+    private func appIcon(_ pid: pid_t) -> NSImage {
+        if !workspace.preview, let app = NSRunningApplication(processIdentifier: pid), let icon = app.icon { return icon }
+        return NSImage(systemSymbolName: "macwindow", accessibilityDescription: nil) ?? NSImage()
+    }
+
     private func badge(_ text: String, color: Color) -> some View {
         Text(text).font(.system(size: 9, weight: .semibold))
             .padding(.horizontal, 4).padding(.vertical, 1)
@@ -906,8 +1172,20 @@ struct WindowLabView: View {
             .background(color.opacity(0.12), in: Capsule())
     }
 
+    private func resourceChip(icon: String, text: String, tint: Color, help: String) -> some View {
+        HStack(spacing: 2.5) {
+            Image(systemName: icon).font(.system(size: 8, weight: .semibold)).foregroundColor(tint)
+            Text(text).font(.system(size: 9.5, weight: .semibold)).foregroundColor(model.ink.opacity(0.86)).monospacedDigit().lineLimit(1)
+        }
+        .padding(.horizontal, 4).padding(.vertical, 1.5)
+        .background(model.surface.opacity(0.7), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(model.hairline, lineWidth: 0.8))
+        .help(help)
+        .accessibilityLabel(help + "：" + text)
+    }
+
     private var note: some View {
-        Text("切换会前置对应应用；并排会在第一个窗口所在的屏幕左右平铺。最小化与切窗只作用于你点选的窗口，不读写窗口内容。")
+        Text("切换会前置对应应用；单窗口贴靠与双窗口并排都在目标窗口所在的屏幕内完成，可随时恢复原始位置。窗口标题与 CPU / 内存只在停留本页期间保留，离开即清空；最小化、贴靠与切窗只作用于你点选的窗口，不读写窗口内容。")
             .font(.system(size: 11)).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -977,6 +1255,23 @@ enum WindowLabCheck {
 
         workspace.clearSelection()
         workspace.toggleSelection(first)
+        workspace.snapSelected(.left)
+        let leftTarget = WindowLayout.snap(.left, current: firstOriginal, visible: primary)
+        precondition(driver.frame(of: first.element, pid: first.pid)! == leftTarget)
+        workspace.snapSelected(.right)
+        let rightTarget = WindowLayout.snap(.right, current: leftTarget, visible: primary)
+        precondition(driver.frame(of: first.element, pid: first.pid)! == rightTarget)
+        workspace.snapSelected(.maximize)
+        precondition(driver.frame(of: first.element, pid: first.pid)! == primary.insetBy(dx: WindowLayout.gap, dy: WindowLayout.gap))
+        workspace.snapSelected(.center)
+        let centered = driver.frame(of: first.element, pid: first.pid)!
+        precondition(abs(centered.midX - primary.midX) <= 1 && abs(centered.midY - primary.midY) <= 1)
+        precondition(centered.width <= primary.width * 0.72 + 1)
+        workspace.restoreOriginalPositions()
+        precondition(driver.frame(of: first.element, pid: first.pid)! == firstOriginal)
+
+        workspace.clearSelection()
+        workspace.toggleSelection(first)
         workspace.toggleSelection(second)
         precondition(workspace.selection.count == 2)
         workspace.toggleSelection(workspace.windows[2])
@@ -988,6 +1283,19 @@ enum WindowLabCheck {
         precondition(driver.frame(of: first.element, pid: first.pid)! == firstOriginal)
         workspace.switchTo(second)
         precondition(driver.frontPID == second.pid)
-        print("Window lab checks passed: search grammar, multi-screen geometry, tile/rollback, hide/restore, clear titles")
+
+        // 进入页面自动读取 + 资源快照 + 离开清理
+        let autoDriver = PreviewWindowDriver()
+        let autoWorkspace = WindowWorkspace(driver: autoDriver)
+        autoWorkspace.beginAutoRefresh()
+        precondition(autoWorkspace.autoActive && autoWorkspace.windows.count == 4, "beginAutoRefresh must load windows without a manual click")
+        precondition(autoWorkspace.message.contains("已自动显示"), "auto-read message must explain automatic loading")
+        precondition(!autoWorkspace.usageSnapshot.processes.isEmpty, "auto-read must sample process resources")
+        autoWorkspace.endAutoRefresh()
+        precondition(!autoWorkspace.autoActive && autoWorkspace.usageSnapshot == .empty, "leaving must stop timer and clear resources")
+        autoWorkspace.clearTitles()
+        let previewWindow = WindowWorkspace.previewWorkspace.windows[0]
+        precondition(WindowWorkspace.previewWorkspace.usage(for: previewWindow)?.cpu == 6.2, "window rows must resolve app CPU/memory")
+        print("Window lab checks passed: auto-read resources, search grammar, multi-screen geometry, snap/tile/rollback, hide/restore, clear titles")
     }
 }

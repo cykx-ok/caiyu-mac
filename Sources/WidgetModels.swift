@@ -64,7 +64,8 @@ struct WidgetSettings: Codable, Equatable {
     var clockGreeting = true
 
     static let preview = WidgetSettings(enabled: [.resources, .network, .battery, .screen, .clock])
-    static let freshInstall = WidgetSettings(enabled: [.resources, .network, .battery, .screen, .clock])
+    /// 首次安装默认全关：桌面保持干净，在「组件」页按需开启。
+    static let freshInstall = WidgetSettings(enabled: [])
 
     mutating func add(_ kinds: [WidgetKind]) {
         for kind in kinds { enabled.insert(kind) }
@@ -291,7 +292,7 @@ enum WidgetCenterCheck {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let fresh = WidgetStore.loadOrMigrate(defaults)
-        precondition(fresh.enabled == [.resources, .network, .battery, .screen, .clock] && WidgetKind.allCases.count == 5)
+        precondition(fresh.enabled.isEmpty && WidgetKind.allCases.count == 5)
         precondition(defaults.data(forKey: WidgetStore.storage) != nil && defaults.bool(forKey: "pondWidget") == false)
         WidgetStore.saveFrame(resource, for: .resources, defaults: defaults)
         let stored = WidgetStore.loadOrMigrate(defaults)

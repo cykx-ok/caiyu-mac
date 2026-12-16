@@ -4,31 +4,43 @@ enum LabTool: String, CaseIterable {
     case wifi = "Wi‑Fi"
     case windows = "窗口"
     case screenshot = "截图"
+
+    var title: String {
+        switch self {
+        case .wifi: return "Wi‑Fi 实验室"
+        case .windows: return "窗口切换"
+        case .screenshot: return "截图工作台"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .wifi: return "信号实测 · 不读热点名称"
+        case .windows: return "搜索、切换、并排、临时收起"
+        case .screenshot: return "区域截图 · 钉到桌面 · 本机 OCR"
+        }
+    }
 }
 
-struct LabView: View {
+/// 每个实验室工具现在都是顶部一级页面，不再共用二级分段菜单。
+struct LabToolPage: View {
     @ObservedObject var model: Monitor
-
-    private var tool: Binding<LabTool> {
-        Binding(get: { model.labTool }, set: { model.labTool = $0 })
-    }
+    let tool: LabTool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                Text("实验室").font(.system(size: 18, weight: .bold, design: .rounded))
+                Text(tool.title).font(.system(size: 18, weight: .bold, design: .rounded))
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 4)
-                Text("按需操作 · 不自动读取").font(.system(size: 11)).foregroundColor(model.muted)
+                Text(tool.subtitle).font(.system(size: 11)).foregroundColor(model.muted)
+                    .lineLimit(1).minimumScaleFactor(0.8)
             }
-            CaiyuSegmented(model: model, options: LabTool.allCases.map { ($0.rawValue, $0) },
-                           selection: tool, labelSize: 14)
-                .accessibilityLabel("实验室工具")
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    switch model.labTool {
+                    switch tool {
                     case .wifi:
-                        WiFiLabView(model: model, active: isActive(.wifi))
+                        WiFiLabView(model: model, active: isActive)
                     case .windows:
                         WindowLabView(model: model)
                     case .screenshot:
@@ -39,13 +51,13 @@ struct LabView: View {
                 .padding(.horizontal, 2).padding(.bottom, 5)
             }
             .scrollIndicators(.visible)
-            .id(model.labTool)
+            .id(tool)
         }
         .font(.system(size: 14))
         .accessibilityIdentifier("lab.page")
     }
 
-    private func isActive(_ item: LabTool) -> Bool {
-        model.popoverVisible && model.page == AppPage.lab && model.labTool == item
+    private var isActive: Bool {
+        model.popoverVisible && model.page == AppPage.forLabTool(tool)
     }
 }

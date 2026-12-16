@@ -6,12 +6,23 @@ import Combine
 /// bar from jittering while rates update.
 enum StatusBarLayout {
     static let iconLength: CGFloat = 30
-    static let networkLength: CGFloat = 118
-    static let maxSampleTitle = "↓999M/s ↑999M/s"
+    /// 很小的竖排两行区域：同时显示 ↓ 与 ↑ 两行速率。
+    static let networkLength: CGFloat = 40
+    static let networkFontSize: CGFloat = 9
+    static let networkLineHeight: CGFloat = 9.5
+    static let maxSampleTitle = "↓999M\n↑999M"
 
-    static func titleFits(_ title: String, font: NSFont) -> Bool {
-        let width = (title as NSString).size(withAttributes: [.font: font]).width
-        return width + 10 <= networkLength
+    static var networkFont: NSFont { .monospacedDigitSystemFont(ofSize: networkFontSize, weight: .medium) }
+
+    static func titleFits(_ title: String, font: NSFont = networkFont) -> Bool {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        let bounds = (title as NSString).boundingRect(
+            with: NSSize(width: 200, height: 60),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font, .paragraphStyle: paragraph]
+        )
+        return ceil(bounds.width) + 6 <= networkLength
     }
 }
 
@@ -25,6 +36,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
     let model = Monitor()
     let popup = NSPopover()
     lazy var status = NSStatusBar.system.statusItem(withLength: StatusBarLayout.iconLength)
+    var organizer: MenuBarOrganizerController?
     var pondPreviewWindow: NSWindow?
     var widgetPanels: [WidgetKind: WidgetPanel] = [:]
     var placingWidgets = false
@@ -72,7 +84,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
         let button = status.button
         button?.image = Self.menuFish
         button?.imagePosition = .imageOnly
-        button?.toolTip = "菜鱼 Mac 小助手 · 电池 / 硬件 / 键盘记录 / 活动 / 组件 / 剪贴板 / 实验室"
+        button?.toolTip = "菜鱼 Mac 小助手 · 全景调度台 / 电池 / 风扇 / 硬件 / 键盘记录 / 活动 / 剪贴板 / 组件 / 窗口 / 截图 / Wi‑Fi / 菜单栏整理"
         button?.target = self
         button?.action = #selector(toggle)
         _ = button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -81,6 +93,15 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
         model.updateStatusItem = { [weak self] in self?.updateStatusItem() }
         installWidgetCallbacks()
         model.start()
+        model.refreshAlertAuthorization()
+        CommandCenterController.shared.monitor = model
+        if !model.pond.isPreview {
+            let organizer = MenuBarOrganizerController(model: model)
+            self.organizer = organizer
+            organizer.openPage = { [weak self] in self?.openMenuBarOrganizerFromAnywhere() }
+            organizer.install()
+        }
+        installHotKeys()
         syncWidgets()
         if CommandLine.arguments.contains("--demo") {
             model.pond.preview(PondLog.sample())
@@ -112,6 +133,11 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
             openWindowSoon(pond: false)
         } else if CommandLine.arguments.contains("--open-window") {
             openWindowSoon(pond: true)
+        } else if CommandLine.arguments.contains("--open-menubar") {
+            model.navigateToMenuBarOrganizer()
+            openWindowSoon(pond: false)
+        } else if CommandLine.arguments.contains("--open-overview") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { CommandCenterController.shared.show() }
         }
         NotificationCenter.default.addObserver(self, selector: #selector(keepVisible), name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
@@ -165,15 +191,16 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
             "今天下午三点评审会，记得带上最新截图。",
         ]
         model.pinned = ["swiftc -O -parse-as-library Sources/*.swift -o build/Caiyu"]
-        model.fan.preview = FanReading(actual: 1209, minimum: 1199, maximum: 7199, mode: 0, target: 0, count: 1, override: nil)
+        model.fan.preview = FanReading(index: 0, actual: 1209, minimum: 1199, maximum: 7199, mode: 0, target: 0, override: nil)
         model.fan.previewHistory = [1150, 1172, 1166, 1188, 1175, 1196, 1192, 1209]
         model.fan.refresh()
 
         let sequence: [(page: Int, tab: Int, light: Bool)] = [
-            (AppPage.battery, 0, true), (AppPage.hardware, 0, true), (AppPage.hardware, 3, true),
+            (AppPage.battery, 0, true), (AppPage.fan, 0, true), (AppPage.hardware, 0, true), (AppPage.hardware, 2, true),
             (AppPage.keyboard, 0, true), (AppPage.keyboard, 1, true), (AppPage.keyboard, 2, false),
             (AppPage.keyboard, 3, false), (AppPage.keyboard, 4, false), (AppPage.activity, 0, false),
-            (AppPage.widgets, 0, false), (AppPage.lab, 0, false), (AppPage.clipboard, 0, false),
+            (AppPage.widgets, 0, false), (AppPage.windows, 0, false), (AppPage.screenshot, 0, false),
+            (AppPage.wifi, 0, false), (AppPage.clipboard, 0, false),
         ]
         func show(_ shot: (page: Int, tab: Int, light: Bool)) {
             model.light = shot.light
@@ -203,8 +230,12 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
 
     func applicationWillTerminate(_ notification: Notification) {
         guard !model.pond.isPreview else { return }
+        CommandCenterController.shared.close(refocus: false)
+        model.fan.prepareForQuit()
         model.flushActivity()
         model.pond.save()
+        organizer?.shutdown()
+        HotKeyManager.shared.stop()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -215,7 +246,11 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
 
     func popoverDidClose(_ notification: Notification) { model.popoverVisible = false }
 
-    func applicationDidBecomeActive(_ notification: Notification) { dismissSettings() }
+    func applicationDidBecomeActive(_ notification: Notification) {
+        dismissSettings()
+        guard !model.pond.isPreview else { return }
+        model.refreshAlertAuthorization()
+    }
 
     /// 激活菜单栏应用时 SwiftUI 会顺手打开空的 Settings 场景，这里把它关掉。
     private func dismissSettings() {
@@ -234,7 +269,12 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
             showStatusMenu()
             return
         }
-        togglePopup()
+        if model.menuClickOverview {
+            if popup.isShown { popup.performClose(nil) }
+            CommandCenterController.shared.toggle()
+        } else {
+            togglePopup()
+        }
     }
 
     private func togglePopup() {
@@ -257,19 +297,28 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.addItem(menuItem("打开菜鱼 Mac 小助手", #selector(openFromMenu), key: "o"))
+        menu.addItem(menuItem("全景调度台（⌥Space）", #selector(openCommandCenterFromMenu), key: ""))
         menu.addItem(menuItem("新手设置与权限…", #selector(openOnboardingFromMenu), key: "g"))
         menu.addItem(.separator())
         menu.addItem(menuItem("剪贴板历史", #selector(openClipboardFromMenu), key: "b"))
         menu.addItem(menuItem("键盘记录", #selector(openPondFromMenu), key: "p"))
         menu.addItem(menuItem("今日键盘热力图", #selector(openTodayHeatmap), key: "h"))
         menu.addItem(menuItem("硬件与内核", #selector(openHardwareFromMenu), key: "e"))
+        menu.addItem(menuItem("风扇控制", #selector(openFanFromMenu), key: "f"))
         menu.addItem(menuItem("今日用机与开屏", #selector(openInsightsFromMenu), key: "u"))
         menu.addItem(menuItem("应用使用排行", #selector(openAppsFromMenu), key: "a"))
         menu.addItem(menuItem("网络波动与流量", #selector(openNetworkFromMenu), key: "n"))
-        menu.addItem(menuItem("实验室", #selector(openLabFromMenu), key: "l"))
-        menu.addItem(menuItem("窗口标签管理", #selector(openWindowLabFromMenu), key: "w"))
+        menu.addItem(menuItem("窗口切换", #selector(openWindowLabFromMenu), key: "w"))
+        menu.addItem(menuItem("截图工作台", #selector(openScreenshotFromMenu), key: "s"))
+        menu.addItem(menuItem("Wi‑Fi 实验室", #selector(openLabFromMenu), key: "l"))
         menu.addItem(.separator())
         menu.addItem(widgetItem("菜单栏显示实时网速", on: model.menuBarNetwork, action: #selector(toggleNetworkMenuFromMenu)))
+        menu.addItem(widgetItem("菜单栏图标整理", on: model.menuBarOrganizerEnabled, action: #selector(toggleMenuBarOrganizerFromMenu)))
+        if model.menuBarOrganizerEnabled {
+            let toggleTitle = model.menuBarOrganizerCollapsed ? "展开隐藏区图标" : "收起隐藏区图标"
+            menu.addItem(menuItem(toggleTitle, #selector(toggleMenuBarOrganizerCollapsedFromMenu), key: ""))
+        }
+        menu.addItem(menuItem("菜单栏图标管理…", #selector(openMenuBarOrganizerFromMenu), key: ""))
         menu.addItem(.separator())
         for (index, kind) in WidgetKind.allCases.enumerated() {
             let item = widgetItem(kind.title, on: model.isWidgetOn(kind), action: #selector(toggleWidgetFromMenu(_:)))
@@ -309,14 +358,15 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
             RunLoop.current.run(until: Date().addingTimeInterval(0.12))
         }
         choose("菜单栏显示实时网速")
-        precondition(status.length == StatusBarLayout.networkLength && button.alignment == .left)
+        precondition(status.length == StatusBarLayout.networkLength && button.alignment == .center)
         precondition(button.title == "采样中" && button.image == nil)
-        precondition(StatusBarLayout.titleFits(StatusBarLayout.maxSampleTitle, font: button.font ?? .monospacedDigitSystemFont(ofSize: 11, weight: .medium)))
+        precondition(StatusBarLayout.titleFits(StatusBarLayout.maxSampleTitle, font: StatusBarLayout.networkFont))
         PondSnapshotAudit.loadInsights(into: model, date: model.activityDate)
         updateStatusItem()
         precondition(status.length == StatusBarLayout.networkLength)
-        precondition(button.title.contains("↓") && button.title.contains("↑"))
-        precondition(StatusBarLayout.titleFits(button.title, font: button.font ?? .monospacedDigitSystemFont(ofSize: 11, weight: .medium)))
+        precondition(button.title.contains("↓") && button.title.contains("↑") && button.title.contains("\n"))
+        precondition(button.title.components(separatedBy: "\n").count == 2)
+        precondition(StatusBarLayout.titleFits(button.title))
         choose("菜单栏显示实时网速")
         precondition(status.length == StatusBarLayout.iconLength && button.image?.isTemplate == true && button.title.isEmpty)
         for (name, tab) in [("应用使用排行", InsightTab.apps), ("网络波动与流量", .network), ("今日用机与开屏", .today)] {
@@ -325,17 +375,31 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
         }
         choose("新手设置与权限…")
         precondition(popup.isShown && model.showOnboarding && model.permissions.step == 0)
+        choose("全景调度台（⌥Space）")
+        precondition(CommandCenterController.shared.didPreviewOpen)
         choose("剪贴板历史")
         precondition(model.page == AppPage.clipboard && !model.showOnboarding)
         choose("硬件与内核")
         precondition(popup.isShown && model.page == AppPage.hardware && model.hardwareTab == .kernel)
-        choose("实验室")
-        precondition(popup.isShown && model.page == AppPage.lab)
+        choose("风扇控制")
+        precondition(popup.isShown && model.page == AppPage.fan)
+        choose("窗口切换")
+        precondition(popup.isShown && model.page == AppPage.windows)
+        choose("截图工作台")
+        precondition(popup.isShown && model.page == AppPage.screenshot)
+        choose("Wi‑Fi 实验室")
+        precondition(popup.isShown && model.page == AppPage.wifi)
+        choose("菜单栏图标管理…")
+        precondition(popup.isShown && model.page == AppPage.menuBar)
+        choose("菜单栏图标整理")
+        precondition(model.menuBarOrganizerEnabled)
+        choose("菜单栏图标整理")
+        precondition(!model.menuBarOrganizerEnabled)
         choose("系统资源")
         precondition(!model.isWidgetOn(.resources))
         choose("系统资源")
         precondition(model.isWidgetOn(.resources))
-        print("Menu passed: stable status length, template → sampling → rates → template, popover, onboarding/settings, apps/network/today/hardware/lab, widgets and clipboard")
+        print("Menu passed: tiny stacked status speed, popover, onboarding/settings, apps/network/today/hardware/fan/window/screenshot/wifi/menubar, widgets and clipboard")
     }
 
     private func menuItem(_ title: String, _ action: Selector, key: String) -> NSMenuItem {
@@ -351,6 +415,15 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
     }
 
     @objc private func openFromMenu() { if !popup.isShown { togglePopup() } }
+
+    @objc private func openCommandCenterFromMenu() {
+        if model.pond.isPreview {
+            CommandCenterController.shared.previewOpen()
+            return
+        }
+        if popup.isShown { popup.performClose(nil) }
+        CommandCenterController.shared.toggle()
+    }
 
     @objc private func openOnboardingFromMenu() {
         model.beginOnboarding()
@@ -386,6 +459,29 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
 
     @objc private func toggleNetworkMenuFromMenu() { model.menuBarNetwork.toggle() }
 
+    @objc private func toggleMenuBarOrganizerFromMenu() {
+        model.setMenuBarOrganizer(!model.menuBarOrganizerEnabled)
+    }
+
+    @objc private func toggleMenuBarOrganizerCollapsedFromMenu() {
+        model.toggleMenuBarOrganizerCollapsedAction()
+    }
+
+    @objc private func openMenuBarOrganizerFromMenu() {
+        model.navigateToMenuBarOrganizer()
+        if !popup.isShown { togglePopup() }
+    }
+
+    private func openMenuBarOrganizerFromAnywhere() {
+        model.navigateToMenuBarOrganizer()
+        if popup.isShown {
+            resize(model.page)
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+            togglePopup()
+        }
+    }
+
     @objc private func openAppsFromMenu() {
         model.navigateToInsights(.apps)
         if !popup.isShown { togglePopup() }
@@ -393,6 +489,16 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
 
     @objc private func openNetworkFromMenu() {
         model.navigateToInsights(.network)
+        if !popup.isShown { togglePopup() }
+    }
+
+    @objc private func openFanFromMenu() {
+        model.navigateToFan()
+        if !popup.isShown { togglePopup() }
+    }
+
+    @objc private func openScreenshotFromMenu() {
+        model.navigateToLab(.screenshot)
         if !popup.isShown { togglePopup() }
     }
 
@@ -423,17 +529,32 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
             status.length = StatusBarLayout.networkLength
             button.image = nil
             button.imagePosition = .noImage
-            button.alignment = .left
-            button.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-            button.title = model.networkMenuTitle
-            button.toolTip = "菜鱼 · \(model.networkConnection.title) · \(button.title)\n右键查看网络波动与流量"
+            button.alignment = .center
+            button.cell?.wraps = true
+            button.cell?.usesSingleLineMode = false
+            button.cell?.lineBreakMode = .byClipping
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = .center
+            paragraph.minimumLineHeight = StatusBarLayout.networkLineHeight
+            paragraph.maximumLineHeight = StatusBarLayout.networkLineHeight
+            button.attributedTitle = NSAttributedString(
+                string: model.networkMenuTitle,
+                attributes: [
+                    .font: StatusBarLayout.networkFont,
+                    .paragraphStyle: paragraph,
+                    .foregroundColor: NSColor.labelColor,
+                ]
+            )
+            button.toolTip = "菜鱼 · \(model.networkConnection.title) · \(model.networkTitleLines.joined(separator: " "))\n右键查看网络波动与流量"
         } else {
             status.length = StatusBarLayout.iconLength
             button.image = Self.menuFish
             button.imagePosition = .imageOnly
             button.alignment = .center
-            button.title = ""
-            button.toolTip = "菜鱼 Mac 小助手 · 电池 / 硬件 / 键盘记录 / 活动 / 组件 / 剪贴板 / 实验室"
+            button.cell?.wraps = false
+            button.cell?.usesSingleLineMode = true
+            button.attributedTitle = NSAttributedString(string: "")
+            button.toolTip = "菜鱼 Mac 小助手 · 全景调度台 / 电池 / 风扇 / 硬件 / 键盘记录 / 活动 / 剪贴板 / 组件 / 窗口 / 截图 / Wi‑Fi / 菜单栏整理"
         }
     }
 
@@ -461,6 +582,28 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
 
     private func widgetLevel() -> NSWindow.Level {
         model.floating ? .floating : NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
+    }
+
+    /// 全局快捷键：窗口切换面板与区域截图。自检/预览模式不注册，避免抢占真实快捷键。
+    private func installHotKeys() {
+        guard !model.pond.isPreview else { return }
+        let model = self.model
+        ScreenshotLabModel.shared.copyText = { [weak model] text in model?.copyWithoutHistory(text) }
+        ScreenshotLabModel.shared.imageCopied = { [weak model] in model?.syncClipboardChangeCount() }
+        let manager = HotKeyManager.shared
+        manager.onWindowSwitcher = { forward in
+            DispatchQueue.main.async { WindowSwitcherController.shared.trigger(forward: forward) }
+        }
+        manager.onCommandCenter = {
+            DispatchQueue.main.async { CommandCenterController.shared.toggle() }
+        }
+        manager.onRegionCapture = {
+            DispatchQueue.main.async { ScreenshotLabModel.shared.captureRegionAndPin() }
+        }
+        manager.onMenuBarOrganizer = { [weak self] in
+            DispatchQueue.main.async { self?.organizer?.hotKeyTriggered() }
+        }
+        manager.start()
     }
 
     func installWidgetCallbacks() {

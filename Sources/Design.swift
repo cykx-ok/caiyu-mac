@@ -43,11 +43,36 @@ extension Monitor {
 }
 
 /// 深海 / 日间通用的柔光背景：渐变底、两团柔光与低对比水纹星光。
+/// 水纹缓慢起伏、星光错落闪烁；开启减弱动态或静帧预览时保持完整静帧。
 struct CanvasBackdrop: View {
     @ObservedObject var model: Monitor
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.pondStaticPreview) private var staticPreview
+
+    private var still: Bool { reduceMotion || staticPreview || CommandLine.arguments.contains("--check") }
 
     var body: some View {
-        ZStack {
+        Group {
+            if still {
+                backdrop(phase: 0, animate: false)
+            } else {
+                TimelineView(.animation(minimumInterval: 1.0 / 10)) { timeline in
+                    backdrop(phase: timeline.date.timeIntervalSinceReferenceDate, animate: true)
+                }
+            }
+        }
+        .clipped()
+        .ignoresSafeArea()
+    }
+
+    private func backdrop(phase: TimeInterval, animate: Bool) -> some View {
+        let waveX: CGFloat = animate ? CGFloat(sin(phase * .pi / 5)) * 8 : 0
+        let waveY: CGFloat = animate ? CGFloat(sin(phase * .pi / 5 + 1.1)) * 2.2 : 0
+        let offsets: [TimeInterval] = [0, 3, 1.5]
+        let twinkle: [Double] = (0..<3).map { index in
+            animate ? 0.76 - 0.24 * cos((phase + offsets[index]) * .pi / 2) : 1
+        }
+        return ZStack {
             model.canvas
             RadialGradient(
                 colors: [model.mint.opacity(model.light ? 0.20 : 0.17), .clear],
@@ -59,12 +84,34 @@ struct CanvasBackdrop: View {
             )
             WaveLines()
                 .stroke(model.mint.opacity(model.light ? 0.16 : 0.13), style: StrokeStyle(lineWidth: 1, lineCap: .round))
-            Image(systemName: "sparkle").font(.system(size: 10)).foregroundColor(model.apricot.opacity(model.light ? 0.38 : 0.30)).offset(x: 152, y: 82)
-            Image(systemName: "sparkle").font(.system(size: 8)).foregroundColor(model.apricot.opacity(model.light ? 0.32 : 0.24)).offset(x: -154, y: -118)
-            Image(systemName: "sparkle").font(.system(size: 6)).foregroundColor(model.mint.opacity(model.light ? 0.30 : 0.24)).offset(x: 118, y: 176)
+                .offset(x: waveX, y: waveY)
+            Image(systemName: "sparkle").font(.system(size: 10)).foregroundColor(model.apricot.opacity((model.light ? 0.38 : 0.30) * twinkle[0])).offset(x: 152, y: 82)
+            Image(systemName: "sparkle").font(.system(size: 8)).foregroundColor(model.apricot.opacity((model.light ? 0.32 : 0.24) * twinkle[1])).offset(x: -154, y: -118)
+            Image(systemName: "sparkle").font(.system(size: 6)).foregroundColor(model.mint.opacity((model.light ? 0.30 : 0.24) * twinkle[2])).offset(x: 118, y: 176)
         }
-        .clipped()
-        .ignoresSafeArea()
+    }
+}
+
+/// 标题栏里的小鱼：仅在面板可见且未减弱动态时轻轻起伏，不摇晃文字。
+struct BrandFishMark: View {
+    var paused = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.pondStaticPreview) private var staticPreview
+
+    var body: some View {
+        let still = paused || reduceMotion || staticPreview || CommandLine.arguments.contains("--check")
+        Group {
+            if still {
+                Art.fish.resizable().scaledToFit().frame(width: 28)
+            } else {
+                TimelineView(.animation(minimumInterval: 1.0 / 12)) { timeline in
+                    let time = timeline.date.timeIntervalSinceReferenceDate
+                    Art.fish.resizable().scaledToFit().frame(width: 28)
+                        .offset(y: CGFloat(sin(time * .pi / 3)) * 1.4)
+                }
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 
@@ -146,6 +193,7 @@ struct HeaderIconButton: View {
     let help: String
     let action: () -> Void
     @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
         Button(action: action) {
@@ -155,6 +203,7 @@ struct HeaderIconButton: View {
                 .foregroundColor(active ? model.mint : model.ink.opacity(0.82))
                 .background(model.surface.opacity(active ? 0.92 : hovering ? 0.86 : 0.62), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(active ? model.mint.opacity(0.45) : hovering ? model.mint.opacity(0.28) : model.hairline, lineWidth: 1))
+                .animation(reduced ? nil : .easeOut(duration: 0.14), value: hovering)
         }
         .buttonStyle(CaiyuPressStyle())
         .onHover { hovering = $0 }
@@ -178,7 +227,7 @@ struct CaiyuPressStyle: ButtonStyle {
     }
 }
 
-/// 带图标的胶囊标签栏，选中项有薄荷色底与柔和描边。
+/// 带图标的两行栅格导航：12 格容纳 11 个一级页面与「设置」入口。
 struct AppTabBar: View {
     struct Tab: Identifiable {
         let id: Int
@@ -186,44 +235,73 @@ struct AppTabBar: View {
         let icon: String
     }
 
+    static let columns = 6
+    static let rowCount = 2
+    static let cellHeight: CGFloat = 31
+
     static let tabs = [
         Tab(id: AppPage.battery, title: "电池", icon: "battery.75"),
+        Tab(id: AppPage.fan, title: "风扇", icon: "fanblades"),
         Tab(id: AppPage.hardware, title: "硬件", icon: "cpu"),
         Tab(id: AppPage.keyboard, title: "键盘记录", icon: "keyboard"),
         Tab(id: AppPage.activity, title: "活动", icon: "waveform.path.ecg"),
-        Tab(id: AppPage.widgets, title: "组件", icon: "square.grid.2x2"),
         Tab(id: AppPage.clipboard, title: "剪贴板", icon: "doc.on.clipboard"),
-        Tab(id: AppPage.lab, title: "实验室", icon: "flask"),
+        Tab(id: AppPage.widgets, title: "组件", icon: "square.grid.2x2"),
+        Tab(id: AppPage.windows, title: "窗口", icon: "rectangle.on.rectangle"),
+        Tab(id: AppPage.screenshot, title: "截图", icon: "camera.viewfinder"),
+        Tab(id: AppPage.wifi, title: "Wi‑Fi", icon: "wifi"),
+        Tab(id: AppPage.menuBar, title: "菜单栏", icon: "menubar.rectangle"),
+        Tab(id: AppPage.settings, title: "设置", icon: "gearshape"),
     ]
+
+    static func shortcutKey(for id: Int) -> (key: KeyEquivalent, modifiers: EventModifiers)? {
+        switch id {
+        case AppPage.menuBar:
+            return ("b", [.command, .shift])
+        case AppPage.settings:
+            return nil
+        default:
+            guard let index = tabs.firstIndex(where: { $0.id == id }), index < 10 else { return nil }
+            return (KeyEquivalent(Character(index == 9 ? "0" : String(index + 1))), .command)
+        }
+    }
 
     @ObservedObject var model: Monitor
     @Binding var page: Int
+    @Binding var showSettings: Bool
     @Namespace private var namespace
     @State private var hovered: Int?
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(Self.tabs) { tab in
-                let selected = page == tab.id
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: Self.columns), spacing: 2) {
+            ForEach(Array(Self.tabs.enumerated()), id: \.element.id) { index, tab in
+                let selected = tab.id == AppPage.settings ? showSettings : (!showSettings && page == tab.id)
                 Button {
-                    withAnimation(reduced ? nil : .spring(response: 0.32, dampingFraction: 0.82)) { page = tab.id }
+                    withAnimation(reduced ? nil : .spring(response: 0.32, dampingFraction: 0.82)) {
+                        if tab.id == AppPage.settings {
+                            showSettings = true
+                        } else {
+                            page = tab.id
+                            showSettings = false
+                        }
+                    }
                 } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: tab.icon).font(.system(size: 12, weight: .semibold))
-                        Text(tab.title).font(.system(size: 10, weight: .medium)).lineLimit(1).minimumScaleFactor(0.68)
+                    VStack(spacing: 1.5) {
+                        Image(systemName: tab.icon).font(.system(size: 11.5, weight: .semibold))
+                        Text(tab.title).font(.system(size: 9.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.76)
                     }
                     .frame(maxWidth: .infinity)
-                    .frame(height: 40)
+                    .frame(height: Self.cellHeight)
                     .foregroundColor(selected ? model.mint : hovered == tab.id ? model.ink : model.muted)
                     .background {
                         if selected {
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
                                 .fill(model.mint.opacity(model.light ? 0.13 : 0.16))
-                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(model.mint.opacity(0.24), lineWidth: 1))
+                                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(model.mint.opacity(0.24), lineWidth: 1))
                                 .matchedGeometryEffect(id: "activeTab", in: namespace)
                         } else if hovered == tab.id {
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
                                 .fill(model.mint.opacity(model.light ? 0.06 : 0.08))
                         }
                     }
@@ -233,13 +311,25 @@ struct AppTabBar: View {
                 .onHover { inside in
                     if inside { hovered = tab.id } else if hovered == tab.id { hovered = nil }
                 }
-                .keyboardShortcut(KeyEquivalent(Character(String(tab.id + 1))), modifiers: .command)
+                .modifier(OptionalTabShortcut(shortcut: Self.shortcutKey(for: tab.id)))
                 .accessibilityLabel(tab.title)
             }
         }
         .padding(4)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(model.surface.opacity(model.light ? 0.72 : 0.6)))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(model.hairline, lineWidth: 1))
+    }
+}
+
+private struct OptionalTabShortcut: ViewModifier {
+    let shortcut: (key: KeyEquivalent, modifiers: EventModifiers)?
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if let shortcut {
+            content.keyboardShortcut(shortcut.key, modifiers: shortcut.modifiers)
+        } else {
+            content
+        }
     }
 }
 
@@ -363,6 +453,8 @@ struct CaiyuProgress: View {
     let total: Double
     var color: Color?
     var height: CGFloat = 6
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.pondStaticPreview) private var staticPreview
 
     var body: some View {
         let fraction = total > 0 ? max(0, min(1, value / total)) : 0
@@ -370,7 +462,9 @@ struct CaiyuProgress: View {
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
                 Capsule().fill(model.muted.opacity(0.16))
-                Capsule().fill(fill).frame(width: max(fraction > 0 ? height : 0, proxy.size.width * fraction))
+                Capsule().fill(fill)
+                    .frame(width: max(fraction > 0 ? height : 0, proxy.size.width * fraction))
+                    .animation(reduced || staticPreview ? nil : .easeOut(duration: 0.35), value: fraction)
             }
         }
         .frame(height: height)

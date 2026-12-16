@@ -33,7 +33,10 @@ else
     xcrun swiftc -target "$arch-apple-macosx13.0" -O Sources/FanSMC.swift Helper/main.swift -o "$app/Contents/MacOS/FanSession"
     codesign --force --sign - "$app/Contents/MacOS/FanSession"
 fi
-xcrun swiftc -target "$arch-apple-macosx13.0" -O -parse-as-library Sources/*.swift -o "$app/Contents/MacOS/Caiyu"
+obj_dir="$out_dir/.obj-$arch"
+mkdir -p "$obj_dir"
+xcrun clang -fobjc-arc -target "$arch-apple-macosx13.0" -c Sources/MenuBarVisibilityShim.m -o "$obj_dir/MenuBarVisibilityShim.o"
+xcrun swiftc -target "$arch-apple-macosx13.0" -O -parse-as-library -import-objc-header Sources/MenuBarVisibilityShim.h Sources/*.swift "$obj_dir/MenuBarVisibilityShim.o" -o "$app/Contents/MacOS/Caiyu"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
 echo "$app"

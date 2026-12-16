@@ -2,33 +2,62 @@ import SwiftUI
 
 final class FanControl: ObservableObject {
     private let sensor: FanSMC?
-    @Published var reading: FanReading?
+    @Published private(set) var readings: [FanReading] = []
     @Published private(set) var history: [Int] = []
+    /// 正在等待管理员授权或切换状态（不是“手动调速中”）。
+    @Published private(set) var busy = false
+    @Published var message = "默认使用系统自动调速；手动调速授权一次后持续生效。"
     /// 截图 / 演示模式使用的示例读数，正常运行时为 nil。
     var preview: FanReading?
     var previewHistory: [Int]?
-    @Published var busy = false
-    @Published var message = "仅临时提高转速。首次操作需管理员确认。"
-    private var lease: Process?
+    private var helper: Process?
+    private var controlURL: URL?
     private var timer: Timer?
 
     init(readHardware: Bool = true) {
         sensor = readHardware ? FanSMC() : nil
         guard readHardware else { return }
         refresh()
-        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(stop), name: NSWorkspace.willSleepNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(willSleep), name: NSWorkspace.willSleepNotification, object: nil)
     }
+
+    deinit {
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        if let controlURL { try? FileManager.default.removeItem(at: controlURL) }
+    }
+
+    var reading: FanReading? { readings.first }
+    /// 是否有风扇处于非系统自动模式。
+    var active: Bool { readings.contains { !$0.automatic } }
+    /// root 调速助手是否在运行（授权成功后持续保持手动目标转速）。
+    var holding: Bool { helper?.isRunning == true }
+
+    /// 所有风扇都允许的目标转速区间（取交集）；单风扇时就是它自己的区间。
+    var controlRange: ClosedRange<Int>? {
+        guard let first = readings.first else { return nil }
+        let lower = readings.map(\.minimum).max() ?? first.minimum
+        let upper = readings.map(\.maximum).min() ?? first.maximum
+        return upper > lower ? lower...upper : nil
+    }
+
+    func allows(_ rpm: Int) -> Bool { controlRange?.contains(rpm) ?? false }
 
     func refresh() {
         if let preview {
-            reading = preview
+            readings = [preview]
             if let previewHistory { history = previewHistory }
             return
         }
-        guard let sample = sensor?.sample() else { return }
-        reading = sample
-        history.append(sample.actual)
-        if history.count > 40 { history.removeFirst(history.count - 40) }
+        guard let sample = sensor?.sample(), !sample.isEmpty else { return }
+        if readings != sample { readings = sample }
+        if let actual = sample.first?.actual {
+            history.append(actual)
+            if history.count > 40 { history.removeFirst(history.count - 40) }
+        }
+        if busy, holding, let manual = sample.first(where: { $0.manual }) {
+            busy = false
+            message = "手动调速中 · 目标 \(manual.target) RPM。可继续调节，或点「恢复自动」。"
+        }
     }
 
     func observe(_ visible: Bool) {
@@ -39,203 +68,327 @@ final class FanControl: ObservableObject {
         }
     }
 
-    @objc func stop() {
-        if let lease, lease.isRunning {
-            lease.terminate()
-            message = "已请求停止，正在确认自动模式…"
+    // MARK: - 手动调速（管理员授权一次，助手常驻保持目标转速）
+
+    private func write(_ text: String, to url: URL) {
+        try? text.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    private func makeControlFile(initial: String) -> URL? {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("caiyu-fan-\(getpid()).control")
+        do { try initial.write(to: url, atomically: true, encoding: .utf8); return url } catch { return nil }
+    }
+
+    /// 有权限即可调速：首次会弹一次管理员授权，之后改目标只改控制文件，不再重复授权。
+    func setTarget(_ rpm: Int) {
+        guard !busy else { return }
+        refresh()
+        guard allows(rpm) else { message = "目标转速超出当前风扇允许范围，请重新选择。"; return }
+        if holding, let controlURL {
+            write(String(rpm), to: controlURL)
+            message = "手动调速中 · 目标 \(rpm) RPM。可继续调节，或点「恢复自动」。"
+            return
+        }
+        guard let url = makeControlFile(initial: String(rpm)) else { message = "无法创建调速控制文件。"; return }
+        controlURL = url
+        busy = true
+        message = "等待管理员授权…授权后持续生效，直到恢复自动或退出应用。"
+        startHelper(arguments: ["hold", String(getpid()), url.path]) { [weak self] result in
+            self?.complete(result)
         }
     }
 
-    func run(rpm: Int?) {
-        guard !busy, let path = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("FanSession").path else { return }
+    func restoreAuto() {
+        guard !busy else { return }
         refresh()
-        guard let reading, reading.count == 1 else { return }
-        var parameters = "auto"
-        if let rpm {
-            guard reading.allows(rpm) else { message = "当前转速已变化，请重新选择。"; return }
-            let token = Process()
-            token.executableURL = URL(fileURLWithPath: "/bin/sleep")
-            token.arguments = ["330"]
-            do { try token.run() } catch { message = "无法启动计时器"; return }
-            lease = token
-            parameters = "\(rpm) \(getpid()) \(token.processIdentifier)"
+        if holding, let controlURL {
+            write("auto", to: controlURL)
+            message = "正在恢复系统自动调速…"
+            return
         }
+        guard active else { return }
         busy = true
-        message = rpm.map { "请求 \($0) RPM，最多 5 分钟。以实时模式为准。" } ?? "正在请求系统自动控制…"
+        message = "等待管理员授权…"
+        startHelper(arguments: ["auto"]) { [weak self] result in self?.complete(result) }
+    }
+
+    /// 系统睡眠前请求恢复自动：助手会在 1 秒内恢复并退出。
+    @objc func willSleep() {
+        if holding, let controlURL {
+            write("auto", to: controlURL)
+            message = "系统即将睡眠，已请求恢复自动调速。"
+        }
+    }
+
+    /// 退出应用前尽量让助手先恢复自动再离开。
+    func prepareForQuit() {
+        guard let controlURL else { return }
+        write("auto", to: controlURL)
+        for _ in 0..<8 {
+            usleep(120_000)
+            refresh()
+            if !active || !holding { break }
+        }
+    }
+
+    private func startHelper(arguments: [String], completion: @escaping (String) -> Void) {
+        guard let helperPath = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("FanSession").path else {
+            busy = false
+            message = "找不到 FanSession 助手。"
+            return
+        }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        process.arguments = ["-e", "on run argv", "-e", "do shell script (quoted form of (item 1 of argv) & \" \" & item 2 of argv) with administrator privileges", "-e", "end run", path, parameters]
+        process.arguments = [
+            "-e", "on run argv",
+            "-e", "set cmd to quoted form of (item 1 of argv)",
+            "-e", "repeat with i from 2 to (count of argv)",
+            "-e", "set cmd to cmd & \" \" & quoted form of (item i of argv)",
+            "-e", "end repeat",
+            "-e", "do shell script cmd with administrator privileges",
+            "-e", "end run",
+            helperPath,
+        ] + arguments
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
-        process.terminationHandler = { [weak self] _ in
-            let result = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            DispatchQueue.main.async { self?.complete(result) }
+        process.terminationHandler = { _ in
+            let result = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            DispatchQueue.main.async { completion(result) }
         }
-        do { try process.run() } catch { complete("") }
+        helper = process
+        do { try process.run() } catch {
+            helper = nil
+            busy = false
+            message = "无法启动管理员授权。"
+        }
     }
 
     private func complete(_ result: String) {
-        stop()
-        lease = nil
+        if let controlURL { try? FileManager.default.removeItem(at: controlURL) }
+        controlURL = nil
+        helper = nil
         busy = false
         refresh()
-        if result == "finished", reading?.automatic == true { message = "已确认恢复系统自动调速。" }
-        else if result == "restore-failed" || reading?.mode == 1 { message = "未确认恢复自动，请检查模式并重试「恢复自动」。" }
-        else if result.isEmpty { message = "授权已取消或执行失败。" }
-        else { message = "未能应用调速。请检查温度或使用 Macs Fan Control。" }
+        switch result {
+        case "finished":
+            message = active ? "手动调速已结束，请重新应用或点「恢复自动」。" : "已恢复系统自动调速。"
+        case "thermal":
+            message = "检测到机身温度偏高，已自动恢复系统自动调速。"
+        case "restore-failed":
+            message = "未确认恢复自动，请再点一次「恢复自动」。"
+        case "refused":
+            message = "系统拒绝了调速请求，请稍后重试。"
+        case "":
+            message = "已取消管理员授权，未更改转速。"
+        default:
+            message = "未能应用调速，请稍后重试。"
+        }
     }
 }
 
 struct FanView: View {
     @ObservedObject var model: Monitor
     @ObservedObject var fan: FanControl
-    @State private var rpm = 4500.0
+    @State private var target = 0.0
+    @Environment(\.accessibilityReduceMotion) private var reduced
 
-    private func presets(for reading: FanReading) -> [(title: String, rpm: Int)] {
-        let upper = reading.maximum
-        let floor = min(upper, max(3000, reading.minimum, reading.floorRPM))
-        guard upper > floor else { return [("最高", upper)] }
-        let span = Double(upper - floor)
+    init(model: Monitor) {
+        self.model = model
+        _fan = ObservedObject(wrappedValue: model.fan)
+    }
+
+    private var range: ClosedRange<Int>? { fan.controlRange }
+
+    private func presets(_ range: ClosedRange<Int>) -> [(title: String, rpm: Int)] {
+        let lower = Double(range.lowerBound), upper = Double(range.upperBound)
+        let span = upper - lower
+        guard span > 0 else { return [("最高", range.upperBound)] }
         return [
-            ("安静", Int((Double(floor) + span * 0.18).rounded())),
-            ("均衡", Int((Double(floor) + span * 0.48).rounded())),
-            ("强劲", Int((Double(floor) + span * 0.78).rounded())),
-            ("最高", upper),
+            ("安静", Int((lower + span * 0.18).rounded())),
+            ("均衡", Int((lower + span * 0.50).rounded())),
+            ("强劲", Int((lower + span * 0.78).rounded())),
+            ("最高", range.upperBound),
         ]
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            if let reading = fan.reading {
-                VStack(spacing: 8) {
-                    HStack(spacing: 12) {
-                        ZStack {
-                            Circle().fill(model.mint.opacity(0.12)).frame(width: 52, height: 52)
-                            FanBlades(color: model.mint)
-                                .frame(width: 26, height: 26)
-                        }
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                                Text("\(String(reading.actual))").font(.system(size: 27, weight: .bold, design: .rounded)).monospacedDigit()
-                                Text("RPM").font(.system(size: 10, weight: .semibold)).foregroundColor(model.muted)
-                            }
-                            Text("风扇 1 · \(reading.minimum)–\(reading.maximum) RPM").font(.system(size: 10.5)).foregroundColor(model.muted).monospacedDigit()
-                        }
-                        Spacer(minLength: 4)
-                        StatusChip(
-                            text: reading.automatic ? "系统自动" : reading.mode == 1 ? "手动调速" : "其他模式",
-                            icon: reading.automatic ? "leaf.fill" : "hand.raised.fill",
-                            color: reading.automatic ? model.mint : model.apricot
-                        )
-                    }
-                    if fan.history.count >= 2 {
-                        HStack(spacing: 7) {
-                            Text("转速趋势").font(.system(size: 9.5, weight: .medium)).foregroundColor(model.muted)
-                            CaiyuSparkline(model: model, values: fan.history.map { Double($0) }, color: model.mint)
-                                .frame(height: 20)
-                            Text("近 \(fan.history.count) 秒").font(.system(size: 9)).foregroundColor(model.muted).monospacedDigit().frame(width: 46, alignment: .trailing)
-                        }
-                    }
-                }
-                .caiyuCard(model, radius: 18, padding: 14)
-
-                if reading.count == 1, reading.maximum > 3000 {
-                    let floor = max(3000, reading.floorRPM)
-                    let lower = Double(min(reading.maximum, floor))
-                    let upper = Double(max(reading.maximum, 3000))
-                    let targets = presets(for: reading)
-                    let canRun = !fan.busy && reading.allows(Int(rpm.rounded()))
-                    VStack(alignment: .leading, spacing: 11) {
-                        HStack(spacing: 6) {
-                            Text("临时加速").font(.system(size: 13, weight: .semibold, design: .rounded))
-                            StatusChip(text: "5 分钟", icon: "timer", color: model.apricot)
-                            Spacer()
-                            Text("\(String(Int(rpm.rounded()))) RPM").font(.system(size: 13, weight: .semibold, design: .rounded)).monospacedDigit()
-                        }
-                        HStack(spacing: 6) {
-                            ForEach(Array(targets.enumerated()), id: \.offset) { _, target in
-                                let selected = abs(rpm - Double(target.rpm)) < 8
-                                Button(target.title) {
-                                    withAnimation(.easeOut(duration: 0.15)) { rpm = Double(target.rpm) }
-                                }
-                                .buttonStyle(.plain)
-                                .font(.system(size: 10.5, weight: .medium))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 5)
-                                .foregroundColor(selected ? model.mint : model.muted)
-                                .background(
-                                    (selected ? model.mint.opacity(0.15) : model.muted.opacity(0.08)),
-                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .stroke(selected ? model.mint.opacity(0.30) : .clear, lineWidth: 1)
-                                )
-                                .disabled(fan.busy)
-                                .help("\(target.rpm) RPM")
-                            }
-                        }
-                        FanSpeedSlider(model: model, rpm: $rpm, range: lower...max(lower, upper), enabled: !fan.busy)
-                            .onAppear { rpm = min(max(rpm, lower), max(lower, upper)) }
-                        HStack(spacing: 7) {
-                            Button { fan.run(rpm: Int(rpm.rounded())) } label: {
-                                HStack(spacing: 5) {
-                                    Image(systemName: fan.busy ? "hourglass" : "bolt.fill").font(.system(size: 10, weight: .semibold))
-                                    Text(fan.busy ? "正在应用…" : "开始加速 · 5 分钟").font(.system(size: 11.5, weight: .semibold))
-                                }
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 8)
-                                .foregroundColor(model.light ? .white : Color(hex: 0x0E2C34))
-                                .background(model.accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                .opacity(canRun ? 1 : 0.45)
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(!canRun)
-                            .keyboardShortcut("b")
-                            Button {
-                                if fan.busy { fan.stop() } else { fan.run(rpm: nil) }
-                            } label: {
-                                Text("恢复自动").font(.system(size: 11, weight: .medium))
-                                    .padding(.horizontal, 10).padding(.vertical, 8)
-                                    .foregroundColor(model.ink.opacity(fan.busy || !reading.automatic ? 0.9 : 0.4))
-                                    .background(model.muted.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(model.hairline, lineWidth: 1))
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(!fan.busy && reading.automatic)
-                        }
-                        HStack(alignment: .top, spacing: 6) {
-                            Image(systemName: "info.circle").font(.system(size: 10)).padding(.top, 1)
-                            Text(!fan.busy && reading.automatic && Int(rpm) < reading.floorRPM ? "目标不能低于当前或系统目标转速。" : fan.message)
-                                .font(.system(size: 10.5)).fixedSize(horizontal: false, vertical: true)
-                        }.foregroundColor(model.muted)
-                    }
-                    .caiyuCard(model, radius: 18, padding: 12)
-                    HStack(spacing: 6) {
-                        StatusChip(text: "5 分钟自动恢复", icon: "timer", color: model.muted)
-                        StatusChip(text: "升温自动停止", icon: "thermometer.high", color: model.muted)
-                        StatusChip(text: "需管理员授权", icon: "lock.shield", color: model.muted)
-                    }
-                } else {
-                    Text("此机型仅显示第一台风扇的读数。").font(.system(size: 11)).foregroundColor(model.muted)
-                }
-            } else {
-                VStack(spacing: 8) {
-                    Image(systemName: "fanblades").font(.system(size: 30)).foregroundColor(model.muted)
-                    Text("未检测到可读取的风扇").font(.system(size: 13, weight: .medium))
-                    Text("无风扇机型不支持调速。").font(.system(size: 11)).foregroundColor(model.muted)
-                }
-                .frame(maxWidth: .infinity)
-                .caiyuCard(model, radius: 18, padding: 20)
-            }
-            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.crystalidea.macsfancontrol") {
-                Button("打开 Macs Fan Control ↗") { NSWorkspace.shared.open(url) }
-                    .buttonStyle(.link).font(.system(size: 11)).disabled(fan.busy)
-            }
-            Spacer(minLength: 0)
+    private func syncTarget() {
+        guard let range else { return }
+        let base: Int
+        if let reading = fan.reading, reading.manual, reading.target > 0 {
+            base = reading.target
+        } else {
+            base = fan.reading?.actual ?? range.lowerBound
         }
-        .onAppear { fan.observe(true) }.onDisappear { fan.observe(false) }
+        target = Double(min(range.upperBound, max(range.lowerBound, base)))
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                if fan.readings.isEmpty {
+                    emptyCard
+                } else {
+                    readingCard
+                    if let range {
+                        controlCard(range)
+                    } else {
+                        Text("此机型的风扇未提供可写的转速区间，只能查看读数。")
+                            .font(.system(size: 11)).foregroundColor(model.muted)
+                    }
+                    safetyRow
+                }
+                if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.crystalidea.macsfancontrol") {
+                    Button("打开 Macs Fan Control ↗") { NSWorkspace.shared.open(url) }
+                        .buttonStyle(.link).font(.system(size: 11))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .padding(.horizontal, 2).padding(.bottom, 5)
+        }
+        .scrollIndicators(.visible)
+        .onAppear {
+            fan.observe(true)
+            syncTarget()
+        }
+        .onDisappear { fan.observe(false) }
+        .onChange(of: fan.reading?.target) { _ in
+            if fan.reading?.manual == true { syncTarget() }
+        }
+        .accessibilityIdentifier("fan.page")
+    }
+
+    private var readingCard: some View {
+        VStack(spacing: 10) {
+            ForEach(Array(fan.readings.enumerated()), id: \.element.index) { position, reading in
+                if position > 0 { Divider().opacity(0.4) }
+                HStack(spacing: 12) {
+                    ZStack {
+                        Circle().fill(model.mint.opacity(0.12)).frame(width: 52, height: 52)
+                        FanBlades(color: model.mint)
+                            .frame(width: 26, height: 26)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(alignment: .firstTextBaseline, spacing: 5) {
+                            Text("\(String(reading.actual))").font(.system(size: 27, weight: .bold, design: .rounded)).monospacedDigit()
+                            Text("RPM").font(.system(size: 10, weight: .semibold)).foregroundColor(model.muted)
+                        }
+                        Text("\(reading.name) · \(reading.minimum)–\(reading.maximum) RPM")
+                            .font(.system(size: 10.5)).foregroundColor(model.muted).monospacedDigit()
+                    }
+                    Spacer(minLength: 4)
+                    StatusChip(
+                        text: reading.automatic ? "系统自动" : reading.manual ? "手动调速" : "其他模式",
+                        icon: reading.automatic ? "leaf.fill" : "hand.raised.fill",
+                        color: reading.automatic ? model.mint : model.apricot
+                    )
+                }
+            }
+            if fan.history.count >= 2 {
+                HStack(spacing: 7) {
+                    Text("转速趋势").font(.system(size: 9.5, weight: .medium)).foregroundColor(model.muted)
+                    CaiyuSparkline(model: model, values: fan.history.map { Double($0) }, color: model.mint)
+                        .frame(height: 20)
+                    Text("近 \(fan.history.count) 秒").font(.system(size: 9)).foregroundColor(model.muted).monospacedDigit().frame(width: 46, alignment: .trailing)
+                }
+            }
+        }
+        .caiyuCard(model, radius: 18, padding: 14)
+    }
+
+    private func controlCard(_ range: ClosedRange<Int>) -> some View {
+        let lower = Double(range.lowerBound)
+        let upper = Double(range.upperBound)
+        let targets = presets(range)
+        let wanted = Int(target.rounded())
+        let canApply = !fan.busy && fan.allows(wanted)
+        let holding = fan.holding && fan.active
+        return VStack(alignment: .leading, spacing: 11) {
+            HStack(spacing: 6) {
+                Text("手动调速").font(.system(size: 13, weight: .semibold, design: .rounded))
+                StatusChip(
+                    text: fan.busy ? "等授权" : fan.active ? "持续生效" : "系统自动",
+                    icon: fan.busy ? "lock.shield" : fan.active ? "hand.raised.fill" : "leaf.fill",
+                    color: fan.active ? model.apricot : model.mint
+                )
+                Spacer(minLength: 4)
+                Text("\(wanted) RPM").font(.system(size: 13, weight: .semibold, design: .rounded)).monospacedDigit()
+            }
+            HStack(spacing: 6) {
+                ForEach(Array(targets.enumerated()), id: \.offset) { _, item in
+                    let selected = abs(target - Double(item.rpm)) < 8
+                    Button(item.title) {
+                        withAnimation(reduced ? nil : .easeOut(duration: 0.15)) { target = Double(item.rpm) }
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 5)
+                    .foregroundColor(selected ? model.mint : model.muted)
+                    .background(
+                        (selected ? model.mint.opacity(0.15) : model.muted.opacity(0.08)),
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .stroke(selected ? model.mint.opacity(0.30) : .clear, lineWidth: 1)
+                    )
+                    .disabled(fan.busy)
+                    .help("\(item.rpm) RPM")
+                }
+            }
+            FanSpeedSlider(model: model, rpm: $target, range: lower...max(lower, upper), enabled: !fan.busy)
+            HStack(spacing: 7) {
+                Button { fan.setTarget(wanted) } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: fan.busy ? "hourglass" : "fanblades.fill").font(.system(size: 10, weight: .semibold))
+                        Text(fan.busy ? "等待管理员授权…" : holding ? "更新到 \(wanted) RPM" : "开始调速 · \(wanted) RPM")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .foregroundColor(model.light ? .white : Color(hex: 0x0E2C34))
+                    .background(model.accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .opacity(canApply ? 1 : 0.45)
+                }
+                .buttonStyle(.plain)
+                .disabled(!canApply)
+                Button { fan.restoreAuto() } label: {
+                    Text("恢复自动").font(.system(size: 11, weight: .medium))
+                        .padding(.horizontal, 10).padding(.vertical, 8)
+                        .foregroundColor(model.ink.opacity(fan.active && !fan.busy ? 0.9 : 0.4))
+                        .background(model.muted.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(model.hairline, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .disabled(fan.busy || !fan.active)
+            }
+            HStack(alignment: .top, spacing: 6) {
+                Image(systemName: "info.circle").font(.system(size: 10)).padding(.top, 1)
+                Text(fan.message).font(.system(size: 10.5)).fixedSize(horizontal: false, vertical: true)
+            }.foregroundColor(model.muted)
+        }
+        .caiyuCard(model, radius: 18, padding: 12)
+    }
+
+    private var safetyRow: some View {
+        HStack(spacing: 6) {
+            StatusChip(text: "管理员授权一次", icon: "lock.shield", color: model.muted)
+            StatusChip(text: "睡眠 / 退出恢复", icon: "moon.zzz", color: model.muted)
+            StatusChip(text: "过热保护", icon: "thermometer.high", color: model.muted)
+        }
+    }
+
+    private var emptyCard: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "fanblades").font(.system(size: 30)).foregroundColor(model.muted)
+            Text("未检测到可读取的风扇").font(.system(size: 13, weight: .medium))
+            Text("无风扇机型不支持调速。").font(.system(size: 11)).foregroundColor(model.muted)
+        }
+        .frame(maxWidth: .infinity)
+        .caiyuCard(model, radius: 18, padding: 20)
     }
 }
 

@@ -46,6 +46,35 @@ struct Usage {
     private(set) var networkUpBytes: UInt64 = 0
     var previous: (UInt32, UInt32, UInt32, UInt32)?
     private var previousNetwork: (time: TimeInterval, interfaces: InterfaceTraffic.Snapshot)?
+    /// 全景调度台与活动页用的短历史（约 72 秒），不落盘。
+    private(set) var cpuHistory: [Double] = []
+    private(set) var memoryHistory: [Double] = []
+    private(set) var downHistory: [Double] = []
+    private(set) var upHistory: [Double] = []
+
+    mutating func recordHistory() {
+        if let cpu {
+            cpuHistory.append(Double(cpu))
+            if cpuHistory.count > 36 { cpuHistory.removeFirst(cpuHistory.count - 36) }
+        }
+        if let memory {
+            memoryHistory.append(Double(memory))
+            if memoryHistory.count > 36 { memoryHistory.removeFirst(memoryHistory.count - 36) }
+        }
+        if hasRate {
+            downHistory.append(networkDown)
+            upHistory.append(networkUp)
+            if downHistory.count > 36 { downHistory.removeFirst(downHistory.count - 36) }
+            if upHistory.count > 36 { upHistory.removeFirst(upHistory.count - 36) }
+        }
+    }
+
+    mutating func setPreviewHistory(cpu: [Double], memory: [Double], down: [Double], up: [Double]) {
+        cpuHistory = cpu
+        memoryHistory = memory
+        downHistory = down
+        upHistory = up
+    }
 
     static func percent(_ used: Double, _ total: Double) -> Int? {
         guard total > 0 else { return nil }
@@ -173,14 +202,36 @@ final class NetworkAlertDelegate: NSObject, UNUserNotificationCenterDelegate {
 
 /// Top-level product pages. Keep in one place so menu shortcuts, tests and
 /// Dashboard/AppTabBar cannot drift apart.
+/// 首次启动的默认开关：键不存在时使用 fresh 值，用户显式改过则尊重用户选择。
+enum BootDefaults {
+    static func flag(_ key: String, in defaults: UserDefaults?, fresh: Bool) -> Bool {
+        defaults?.object(forKey: key) as? Bool ?? fresh
+    }
+}
+
 enum AppPage {
     static let battery = 0
-    static let hardware = 1
-    static let keyboard = 2
-    static let activity = 3
-    static let widgets = 4
+    static let fan = 1
+    static let hardware = 2
+    static let keyboard = 3
+    static let activity = 4
     static let clipboard = 5
-    static let lab = 6
+    static let widgets = 6
+    static let windows = 7
+    static let screenshot = 8
+    static let wifi = 9
+    static let menuBar = 10
+    /// 顶部导航最后一格「设置」的虚拟页面编号，不属于 AppPage.all。
+    static let settings = 11
+    static let all = [battery, fan, hardware, keyboard, activity, clipboard, widgets, windows, screenshot, wifi, menuBar]
+
+    static func forLabTool(_ tool: LabTool) -> Int {
+        switch tool {
+        case .wifi: return wifi
+        case .windows: return windows
+        case .screenshot: return screenshot
+        }
+    }
 }
 
 final class Monitor: ObservableObject {
@@ -236,11 +287,16 @@ final class Monitor: ObservableObject {
         if pathOffline { return "未连接" }
         return rateAvailable ? Usage.rate(value) : "采样中"
     }
+    /// 菜单栏里竖排两行、去掉 /s 后缀：很小的区域同时放下行与上行速率。
     var networkMenuTitle: String {
         if pathOffline { return "未连接" }
         guard rateAvailable else { return "采样中" }
-        return "↓\(Usage.compactRate(usage.networkDown)) ↑\(Usage.compactRate(usage.networkUp))"
+        return "↓\(menuRate(usage.networkDown))\n↑\(menuRate(usage.networkUp))"
     }
+    private func menuRate(_ value: Double) -> String {
+        Usage.compactRate(value).replacingOccurrences(of: "/s", with: "")
+    }
+    var networkTitleLines: [String] { networkMenuTitle.split(separator: "\n").map(String.init) }
     var activityDate: Date { pond.isPreview ? PondWorkstationPreview.referenceDate : Date() }
     @Published var networkHistory: [NetworkSample] = []
     @Published var networkConnection = NetworkConnection()
@@ -322,8 +378,53 @@ final class Monitor: ObservableObject {
     func navigateToLab(_ tool: LabTool = .wifi) {
         showOnboarding = false
         labTool = tool
-        page = AppPage.lab
+        page = AppPage.forLabTool(tool)
         openLab.send(())
+    }
+
+    func navigateToFan() {
+        showOnboarding = false
+        page = AppPage.fan
+    }
+
+    func navigateToMenuBarOrganizer() {
+        showOnboarding = false
+        page = AppPage.menuBar
+    }
+
+    func setMenuBarOrganizer(_ enabled: Bool) {
+        guard menuBarOrganizerEnabled != enabled else { return }
+        menuBarOrganizerEnabled = enabled
+    }
+
+    func setMenuBarOrganizerCollapsed(_ collapsed: Bool) {
+        guard menuBarOrganizerCollapsed != collapsed else { return }
+        menuBarOrganizerCollapsed = collapsed
+    }
+
+    func toggleMenuBarOrganizerCollapsedAction() {
+        guard menuBarOrganizerEnabled else { return }
+        toggleMenuBarOrganizerCollapsed?()
+    }
+
+    func setMenuBarOrganizerHiddenApp(_ id: String, hidden: Bool) {
+        if hidden {
+            guard !menuBarOrganizerHiddenApps.contains(id) else { return }
+            menuBarOrganizerHiddenApps.insert(id)
+        } else {
+            guard menuBarOrganizerHiddenApps.contains(id) else { return }
+            menuBarOrganizerHiddenApps.remove(id)
+        }
+    }
+
+    func clearMenuBarOrganizerHiddenApps() {
+        guard !menuBarOrganizerHiddenApps.isEmpty else { return }
+        menuBarOrganizerHiddenApps.removeAll()
+    }
+
+    func scanMenuBarOrganizerNow() {
+        guard menuBarOrganizerEnabled else { return }
+        scanMenuBarOrganizer?()
     }
 
     func beginOnboarding() {
@@ -336,6 +437,7 @@ final class Monitor: ObservableObject {
         showOnboarding = false
         permissions.stopMonitoring()
         pond.refreshPermissionState()
+        refreshAlertAuthorization()
         if preferences != nil, !UserDefaults.standard.bool(forKey: PermissionCenter.firstRunKey) {
             UserDefaults.standard.set(true, forKey: PermissionCenter.firstRunKey)
         }
@@ -383,6 +485,56 @@ final class Monitor: ObservableObject {
         }
     }
     @Published var networkAlertMessage = ""
+    /// 全景调度台打开时保持 CPU / 内存 / 网络采样与历史曲线更新。
+    @Published var overviewVisible = false { didSet { syncUsageTimer() } }
+    /// 左键点击菜单栏图标：false = 打开小面板（默认），true = 直接进入全屏全景调度台。
+    @Published var menuClickOverview: Bool {
+        didSet { preferences?.set(menuClickOverview, forKey: Monitor.menuClickOverviewKey) }
+    }
+    static let menuClickOverviewKey = "caiyu.menuClickOverview"
+
+    // MARK: 菜单栏图标整理
+
+    @Published var menuBarOrganizerEnabled = false {
+        didSet {
+            guard menuBarOrganizerEnabled != oldValue else { return }
+            preferences?.set(menuBarOrganizerEnabled, forKey: MenuBarOrganizerKeys.enabled)
+            syncMenuBarOrganizer?()
+        }
+    }
+    @Published var menuBarOrganizerHiddenApps: Set<String> = [] {
+        didSet {
+            guard menuBarOrganizerHiddenApps != oldValue else { return }
+            preferences?.set(menuBarOrganizerHiddenApps.sorted(), forKey: MenuBarOrganizerKeys.hiddenApps)
+            syncMenuBarOrganizer?()
+        }
+    }
+    @Published var menuBarOrganizerAutoHide: Double = 0 {
+        didSet {
+            guard menuBarOrganizerAutoHide != oldValue else { return }
+            preferences?.set(menuBarOrganizerAutoHide, forKey: MenuBarOrganizerKeys.autoHide)
+            syncMenuBarOrganizer?()
+        }
+    }
+    @Published var menuBarOrganizerStartCollapsed = false {
+        didSet {
+            guard menuBarOrganizerStartCollapsed != oldValue else { return }
+            preferences?.set(menuBarOrganizerStartCollapsed, forKey: MenuBarOrganizerKeys.startCollapsed)
+            syncMenuBarOrganizer?()
+        }
+    }
+    /// 运行时状态：是否已收起隐藏区；不落盘，由 MenuBarOrganizerController 维护。
+    @Published private(set) var menuBarOrganizerCollapsed = false
+    /// 当前扫描到的菜单栏应用 + 已勾选但暂时未出现的应用。
+    @Published var menuBarOrganizerApps: [MenuBarAppItem] = []
+    @Published var menuBarOrganizerScanning = false
+    @Published var menuBarOrganizerMessage = ""
+    @Published var menuBarOrganizerNative = true
+    @Published var menuBarOrganizerNeedsApplications = false
+    var syncMenuBarOrganizer: (() -> Void)?
+    var toggleMenuBarOrganizerCollapsed: (() -> Void)?
+    var scanMenuBarOrganizer: (() -> Void)?
+    @Published var clipboardSources: [String: String] = [:]
     var syncWidgets: (() -> Void)?
     var resetWidgets: (() -> Void)?
     var resetWidget: ((WidgetKind) -> Void)?
@@ -415,13 +567,22 @@ final class Monitor: ObservableObject {
         light = stored?.bool(forKey: "day") ?? false
         widgets = preview ? WidgetSettings.preview : (stored.map(WidgetStore.loadOrMigrate) ?? WidgetSettings.preview)
         floating = stored?.bool(forKey: "float") ?? false
+        menuClickOverview = stored?.bool(forKey: Monitor.menuClickOverviewKey) ?? false
         keyboardLayout = stored?.string(forKey: "caiyu.keyboard") == "win" ? 1 : 0
         launchAtLogin = !preview && SMAppService.mainApp.status == .enabled
-        recording = stored?.object(forKey: "record") as? Bool ?? !preview
-        trackingActivity = self.activityDefaults?.bool(forKey: "activityTracking") ?? false
-        trackingNetwork = self.activityDefaults?.bool(forKey: "networkTracking") ?? false
-        networkAlerts = stored?.bool(forKey: "networkAlerts") ?? false
-        menuBarNetwork = stored?.bool(forKey: "menuBarNetwork") ?? false
+        // 首次启动默认开启：剪贴板、用机记录、网络历史与断网提示；
+        // 键盘监听默认开启由 Pond 自己按“未设置即开启”处理。预览/自检保持全关。
+        let freshInstall = stored != nil
+        recording = BootDefaults.flag("record", in: stored, fresh: freshInstall)
+        let activityDefault = freshInstall && dataDefaults != nil
+        trackingActivity = BootDefaults.flag("activityTracking", in: self.activityDefaults, fresh: activityDefault)
+        trackingNetwork = BootDefaults.flag("networkTracking", in: self.activityDefaults, fresh: activityDefault)
+        networkAlerts = BootDefaults.flag("networkAlerts", in: stored, fresh: freshInstall)
+        menuBarNetwork = BootDefaults.flag("menuBarNetwork", in: stored, fresh: false)
+        menuBarOrganizerEnabled = stored?.bool(forKey: MenuBarOrganizerKeys.enabled) ?? false
+        menuBarOrganizerHiddenApps = Set(stored?.stringArray(forKey: MenuBarOrganizerKeys.hiddenApps) ?? [])
+        menuBarOrganizerAutoHide = stored?.double(forKey: MenuBarOrganizerKeys.autoHide) ?? 0
+        menuBarOrganizerStartCollapsed = stored?.bool(forKey: MenuBarOrganizerKeys.startCollapsed) ?? false
         workApps = Set(self.activityDefaults?.stringArray(forKey: "activityWorkApps") ?? [])
         loadActivity()
     }
@@ -507,19 +668,27 @@ final class Monitor: ObservableObject {
         clipboardTimer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: true) { [weak self] _ in self?.poll(.general) }
     }
 
+    private var needsResourceSample: Bool { resourceWidgetOn || popoverVisible || overviewVisible }
+
     private func syncUsageTimer() {
         guard servicesActive else { return }
-        if (!resourceWidgetOn && !popoverVisible) || sleeping {
+        if !needsResourceSample || sleeping {
             usage.previous = nil
             usage.cpu = nil
         }
-        let active = !sleeping && (resourceWidgetOn || popoverVisible || recordsNetwork || menuBarNetwork || networkWidgetOn)
+        let active = !sleeping && (needsResourceSample || recordsNetwork || menuBarNetwork || networkWidgetOn)
         if active {
             if usageTimer != nil {
-                if (resourceWidgetOn || popoverVisible) && usage.previous == nil { usage.sampleResources() }
+                if needsResourceSample && usage.previous == nil { usage.sampleResources() }
                 return
             }
             sampleUsage()
+            if overviewVisible {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+                    guard let self, self.overviewVisible, !self.sleeping else { return }
+                    self.sampleUsage()
+                }
+            }
             usageTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] timer in
                 guard let self, self.usageTimer === timer else { return }
                 self.sampleUsage()
@@ -533,12 +702,13 @@ final class Monitor: ObservableObject {
     }
 
     private func sampleUsage() {
-        if resourceWidgetOn || popoverVisible {
+        if needsResourceSample {
             usage.sample()
         } else {
             usage.previous = nil
             usage.sampleNetwork(InterfaceTraffic.snapshot(), at: ProcessInfo.processInfo.systemUptime)
         }
+        usage.recordHistory()
         recordNetworkSample()
     }
 
@@ -670,11 +840,18 @@ final class Monitor: ObservableObject {
         lastActivityData = data
     }
 
+    /// 回到前台、权限向导授权后调用：只读检查，不弹系统提示。
+    func refreshAlertAuthorization() {
+        guard servicesActive, networkAlerts else { return }
+        guard !alertsAuthorized else { return }
+        checkAlertAuthorization(request: false)
+    }
+
     private func checkAlertAuthorization(request: Bool) {
         let session = alertSession
         guard let center = alertCenter else {
-            networkAlerts = false
-            networkAlertMessage = "无法使用系统通知，请从应用包启动。"
+            alertsAuthorized = false
+            if networkAlerts { networkAlertMessage = "无法使用系统通知，请从应用包启动。" }
             return
         }
         let complete: (Bool, Error?) -> Void = { [weak self] granted, error in
@@ -695,9 +872,10 @@ final class Monitor: ObservableObject {
     func finishAlertAuthorization(granted: Bool, error: Error?, session: UUID) {
         guard networkAlerts, alertSession == session else { return }
         guard granted, error == nil else {
-            networkAlerts = false
+            // 断网提醒默认开启：保留用户/默认意图，只在缺少系统通知权限时给出说明。
+            alertsAuthorized = false
             networkAlertMessage = error.map { "通知授权失败：\($0.localizedDescription)" }
-                ?? "未获得通知权限，可在系统设置中允许后再开启。"
+                ?? "尚未允许系统通知；在权限向导或系统设置中允许后会自动生效。"
             return
         }
         alertsAuthorized = true
@@ -732,7 +910,7 @@ final class Monitor: ObservableObject {
 
     private func syncNetworkMonitor() {
         guard started else { return }
-        guard !sleeping, recordsNetwork || menuBarNetwork || networkAlerts || networkWidgetOn || (popoverVisible && (page == AppPage.activity || page == AppPage.lab)) else {
+        guard !sleeping, recordsNetwork || menuBarNetwork || networkAlerts || networkWidgetOn || (popoverVisible && (page == AppPage.activity || page == AppPage.windows || page == AppPage.screenshot || page == AppPage.wifi)) else {
             if pathSession != nil { stopNetworkMonitor() }
             return
         }
@@ -864,7 +1042,19 @@ final class Monitor: ObservableObject {
         guard let types = board.types, !types.contains(where: { excluded.contains($0.rawValue) }),
               let text = board.string(forType: .string), text.utf8.count <= 65536,
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        history = [text] + history.filter { $0 != text }.prefix(49)
+        ingestClipboard(text, source: NSWorkspace.shared.frontmostApplication?.localizedName)
+    }
+
+    /// 记录一条被动剪贴板文本；来源应用只留在内存，随文本一起删除或退出清空。
+    func ingestClipboard(_ text: String, source: String?) {
+        history = Array(([text] + history.filter { $0 != text }).prefix(50))
+        if let source, !source.isEmpty {
+            clipboardSources[text] = source
+        } else {
+            clipboardSources.removeValue(forKey: text)
+        }
+        let keep = Set(history).union(pinned)
+        clipboardSources = clipboardSources.filter { keep.contains($0.key) }
     }
 
     func copy(_ text: String) {
@@ -903,10 +1093,12 @@ final class Monitor: ObservableObject {
     func removeHistory(_ text: String) {
         history.removeAll { $0 == text }
         pinned.removeAll { $0 == text }
+        clipboardSources.removeValue(forKey: text)
     }
 
     func clearHistory() {
         history = []
         pinned = []
+        clipboardSources.removeAll()
     }
 }

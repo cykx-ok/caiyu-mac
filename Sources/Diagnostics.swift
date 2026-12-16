@@ -384,7 +384,7 @@ enum Diagnostics {
         let steady = ["en0": InterfaceTraffic(index: 1, down: 1024, up: 2048)]
         model.usage.sampleNetwork(steady, at: 20)
         model.usage.sampleNetwork(steady, at: 22)
-        precondition(model.networkMenuTitle == "↓0B/s ↑0B/s")
+        precondition(model.networkMenuTitle == "↓0B\n↑0B")
         model.receiveNetworkPath(offline, session: session, at: midnight.addingTimeInterval(-2))
         precondition(model.networkMenuTitle == "未连接" && !model.rateAvailable)
         model.recordNetworkSample(at: midnight.addingTimeInterval(0.75))
@@ -441,13 +441,13 @@ enum Diagnostics {
         model.finishAlertAuthorization(granted: false, error: nil, session: stale)
         precondition(model.networkAlerts && model.networkAlertMessage.isEmpty)
         model.finishAlertAuthorization(granted: false, error: nil, session: model.alertSession)
-        precondition(!model.networkAlerts && !model.networkAlertMessage.isEmpty && model.pathSession == nil)
+        // 断网提醒默认开启：缺少通知权限时保留开启意图并给出说明，路径监测继续工作。
+        precondition(model.networkAlerts && !model.networkAlertMessage.isEmpty && model.pathSession != nil)
         let failure = NSError(domain: "Check", code: 1, userInfo: [NSLocalizedDescriptionKey: "test-error"])
-        model.networkAlerts = true
         model.finishAlertAuthorization(granted: false, error: failure, session: model.alertSession)
-        precondition(!model.networkAlerts && model.networkAlertMessage.contains("test-error"))
-        model.networkAlerts = true
+        precondition(model.networkAlerts && model.networkAlertMessage.contains("test-error"))
         model.finishAlertAuthorization(granted: true, error: nil, session: model.alertSession)
+        precondition(model.networkAlerts && model.networkAlertMessage.isEmpty)
         model.finishAlertDelivery(error: failure, session: model.alertSession)
         precondition(model.networkAlertMessage.contains("test-error"))
         model.finishAlertDelivery(error: nil, session: stale)
@@ -466,7 +466,7 @@ enum Diagnostics {
         checkNetworkLifecycle()
         if CommandLine.arguments.contains("--activity-only") { return }
         let model = Monitor(preview: true)
-        precondition(!model.trackingActivity && !model.trackingNetwork && !model.networkAlerts && !model.menuBarNetwork)
+        precondition(!model.trackingActivity && !model.trackingNetwork && !model.networkAlerts && !model.menuBarNetwork && !model.menuClickOverview)
         model.power = Power.read()
         model.usage.sample()
         Thread.sleep(forTimeInterval: 1)
@@ -498,8 +498,25 @@ enum Diagnostics {
         WindowLabCheck.run()
         ScreenshotLabCheck.run()
         WidgetCenterCheck.run()
-        let sample = FanReading(actual: 3500, minimum: 1200, maximum: 7200, mode: 0, target: 4000, count: 1, override: nil)
-        precondition(!sample.allows(3500) && sample.allows(4500) && !sample.allows(7201))
+        MenuBarOrganizerCheck.run()
+        HotKeyManager.selfCheck()
+        ProcessSampler.selfCheck()
+        CommandCenterCheck.run()
+        let defaultsSuite = "io.github.cykx-ok.caiyu-mac.boot-check.\(UUID())"
+        let bootStore = UserDefaults(suiteName: defaultsSuite)!
+        defer { bootStore.removePersistentDomain(forName: defaultsSuite) }
+        precondition(BootDefaults.flag("activityTracking", in: bootStore, fresh: true))
+        precondition(!BootDefaults.flag("activityTracking", in: bootStore, fresh: false))
+        bootStore.set(false, forKey: "activityTracking")
+        precondition(!BootDefaults.flag("activityTracking", in: bootStore, fresh: true))
+        precondition(Pond.wantsAuto(in: bootStore))
+        bootStore.set(false, forKey: Pond.autoKey)
+        precondition(!Pond.wantsAuto(in: bootStore))
+        let sample = FanReading(index: 0, actual: 3500, minimum: 1200, maximum: 7200, mode: 0, target: 4000, override: nil)
+        precondition(sample.automatic && sample.allows(1200) && sample.allows(3500) && sample.allows(7200))
+        precondition(!sample.allows(1199) && !sample.allows(7201) && sample.clamped(900) == 1200 && sample.clamped(9000) == 7200)
+        let manualFan = FanReading(index: 0, actual: 5000, minimum: 1200, maximum: 7200, mode: 1, target: 5000, override: nil)
+        precondition(!manualFan.automatic && manualFan.manual && manualFan.allows(3000))
         precondition(Usage.rate(0) == "0 B/s" && Usage.rate(512) == "512 B/s" && Usage.rate(1024) == "1.0 KB/s")
         precondition(Usage.rate(2 * 1048576) == "2.0 MB/s")
         precondition(Usage.compactRate(0) == "0B/s" && Usage.compactRate(1024) == "1K/s" &&
@@ -561,13 +578,18 @@ enum Diagnostics {
         precondition(model.pinned == ["test-25"])
         model.togglePin("test-25")
         precondition(model.pinned.isEmpty && model.history.first == "test-25")
+        model.ingestClipboard("source-check", source: "终端")
+        precondition(model.clipboardSources["source-check"] == "终端")
+        precondition(model.history.first == "source-check")
+        model.removeHistory("source-check")
+        precondition(model.clipboardSources["source-check"] == nil)
         model.clearHistory()
         model.pinned = ["pin-only"]
         model.togglePin("pin-only")
         precondition(model.pinned.isEmpty && model.history == ["pin-only"])
         model.clearHistory()
         precondition(model.history.isEmpty && model.pinned.isEmpty)
-        model.fan.preview = FanReading(actual: 1209, minimum: 1199, maximum: 7199, mode: 0, target: 0, count: 1, override: nil)
+        model.fan.preview = FanReading(index: 0, actual: 1209, minimum: 1199, maximum: 7199, mode: 0, target: 0, override: nil)
         model.fan.previewHistory = [1150, 1172, 1166, 1188, 1175, 1196, 1192, 1209]
         model.fan.refresh()
         precondition(model.fan.history.count == 8 && model.fan.history.last == 1209)
@@ -582,7 +604,7 @@ enum Diagnostics {
         for light in [true, false] {
             model.light = light
             let theme = light ? "day" : "night"
-            for page in [AppPage.battery, AppPage.hardware, AppPage.keyboard, AppPage.activity, AppPage.widgets, AppPage.clipboard, AppPage.lab] {
+            for page in AppPage.all {
                 render(Dashboard(model: model, page: .constant(page), pondTab: .constant(0)), "\(theme)-\(page)")
             }
             render(Dashboard(model: model, page: .constant(AppPage.activity), pondTab: .constant(0)), "\(theme)-insights")
@@ -594,6 +616,13 @@ enum Diagnostics {
                 "swiftc -O -parse-as-library Sources/*.swift -o build/Caiyu",
                 "今天下午三点开产品评审会，记得带上最新截图。",
                 "brew install --cask caiyu-assistant",
+            ]
+            model.clipboardSources = [
+                "https://github.com/cykx-ok/caiyu-mac/releases/latest": "Safari",
+                "菜鱼 Mac 小助手：硬件与内核、键盘记录、网络状态、应用时长与更顺手的桌面组件。": "备忘录",
+                "swiftc -O -parse-as-library Sources/*.swift -o build/Caiyu": "终端",
+                "今天下午三点开产品评审会，记得带上最新截图。": "微信",
+                "brew install --cask caiyu-assistant": "终端",
             ]
             model.pinned = ["swiftc -O -parse-as-library Sources/*.swift -o build/Caiyu"]
             render(Dashboard(model: model, page: .constant(AppPage.clipboard), pondTab: .constant(0)), "\(theme)-clipboard")

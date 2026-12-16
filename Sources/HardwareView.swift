@@ -3,7 +3,6 @@ import SwiftUI
 
 enum HardwareTab: String, CaseIterable {
     case kernel = "内核"
-    case fan = "风扇"
     case temp = "温度"
     case screen = "屏幕"
     case clicks = "点击"
@@ -23,6 +22,7 @@ struct HardwareView: View {
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 4)
                 Text("本机只读 · 按需采样").font(.system(size: 11)).foregroundColor(model.muted)
+                    .lineLimit(1).minimumScaleFactor(0.8)
             }
             CaiyuSegmented(model: model, options: HardwareTab.allCases.map { ($0.rawValue, $0) },
                            selection: tab, labelSize: 14)
@@ -32,8 +32,6 @@ struct HardwareView: View {
                     switch model.hardwareTab {
                     case .kernel:
                         KernelTabView(model: model, active: isActive(.kernel))
-                    case .fan:
-                        FanView(model: model, fan: model.fan)
                     case .temp:
                         TemperatureView(model: model)
                     case .screen:

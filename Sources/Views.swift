@@ -34,19 +34,24 @@ struct Dashboard: View {
     static let baseHeight: CGFloat = 456
     static let pondHeight: CGFloat = 608
     static let hardwareHeight: CGFloat = 596
+    static let fanHeight: CGFloat = 596
     static let onboardingHeight: CGFloat = 420
+    /// 顶部导航由单行变两行栅格后额外占用的高度。
+    static let tabExtraHeight: CGFloat = 24
     static func size(for page: Int, onboarding: Bool = false) -> NSSize {
         if onboarding { return NSSize(width: 396, height: onboardingHeight + 40) }
         let height: CGFloat
         switch page {
         case AppPage.keyboard: height = pondHeight
         case AppPage.hardware: height = hardwareHeight
+        case AppPage.fan: height = fanHeight
         case AppPage.widgets: height = 560
-        case AppPage.activity, AppPage.lab: height = 584
+        case AppPage.activity, AppPage.windows, AppPage.screenshot, AppPage.wifi: height = 584
         case AppPage.battery: height = 512
+        case AppPage.menuBar: height = 604
         default: height = baseHeight
         }
-        return NSSize(width: 396, height: height + 40)
+        return NSSize(width: 396, height: height + tabExtraHeight + 40)
     }
     private var height: CGFloat {
         model.showOnboarding ? Self.onboardingHeight : Self.size(for: page).height - 40
@@ -62,20 +67,25 @@ struct Dashboard: View {
                 SettingsView(model: model)
                     .transition(.opacity.combined(with: .move(edge: .trailing)))
             } else {
-                AppTabBar(model: model, page: $page)
+                AppTabBar(model: model, page: $page, showSettings: $showSettings)
                 Group {
                     switch page {
+                    case AppPage.fan: FanView(model: model)
                     case AppPage.clipboard: clipboard
                     case AppPage.widgets: WidgetCenterView(model: model)
                     case AppPage.hardware: HardwareView(model: model)
                     case AppPage.keyboard: PondView(model: model, pond: model.pond, tab: $pondTab)
                     case AppPage.activity: MacInsightsView(model: model)
-                    case AppPage.lab: LabView(model: model)
+                    case AppPage.windows: LabToolPage(model: model, tool: .windows)
+                    case AppPage.screenshot: LabToolPage(model: model, tool: .screenshot)
+                    case AppPage.wifi: LabToolPage(model: model, tool: .wifi)
+                    case AppPage.menuBar: MenuBarOrganizerView(model: model)
                     default: battery
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .transition(.opacity)
+                .id(page)
+                .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 6)), removal: .opacity))
             }
         }
         .font(.system(size: 14))
@@ -92,29 +102,32 @@ struct Dashboard: View {
         .onReceive(model.openPond) { page = AppPage.keyboard; showSettings = false }
         .onReceive(model.openInsights) { page = AppPage.activity; showSettings = false }
         .onReceive(model.openClipboard) { page = AppPage.clipboard; showSettings = false }
-        .onReceive(model.openLab) { page = AppPage.lab; showSettings = false }
+        .onReceive(model.openLab) { page = AppPage.forLabTool(model.labTool); showSettings = false }
+        .onReceive(model.permissions.$states) { _ in model.refreshAlertAuthorization() }
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             ZStack {
                 RoundedRectangle(cornerRadius: 11, style: .continuous).fill(model.mint.opacity(model.light ? 0.12 : 0.15))
                 if !model.showOnboarding && page == AppPage.keyboard && !showSettings {
                     Image(systemName: "keyboard").font(.system(size: 16, weight: .semibold)).foregroundColor(model.mint)
-                } else { Art.fish.resizable().scaledToFit().frame(width: 28) }
+                } else { BrandFishMark(paused: !model.popoverVisible) }
             }
             .frame(width: 36, height: 36)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(model.showOnboarding ? "新手设置" : showSettings ? "设置" : "菜鱼 Mac 小助手")
                     .font(.system(size: 19, weight: .bold, design: .rounded))
+                    .lineLimit(1).minimumScaleFactor(0.76)
                 Text(model.showOnboarding ? "逐项检测 · 按需授权" : showSettings ? "偏好、组件与数据" : "本地运行 · 数据留在本机")
                     .font(.system(size: 10)).foregroundColor(model.muted)
+                    .lineLimit(1).minimumScaleFactor(0.85)
             }
             Spacer()
             if model.showOnboarding {
                 HeaderIconButton(model: model, icon: model.light ? "moon.stars.fill" : "sun.max.fill", help: model.light ? "切换到深海" : "切换到日间") {
-                    model.light.toggle()
+                    withAnimation(reduced ? nil : .easeInOut(duration: 0.25)) { model.light.toggle() }
                 }
                 .keyboardShortcut("d", modifiers: .command)
                 HeaderIconButton(model: model, icon: "xmark", help: "关闭新手设置") {
@@ -122,12 +135,18 @@ struct Dashboard: View {
                 }
                 .keyboardShortcut("w", modifiers: .command)
             } else {
+                if !showSettings {
+                    HeaderIconButton(model: model, icon: "rectangle.3.group.fill", help: "全景调度台（⌥Space）") {
+                        CommandCenterController.shared.toggle()
+                    }
+                    .keyboardShortcut("m", modifiers: [.command, .shift])
+                }
                 HeaderIconButton(model: model, icon: showSettings ? "chevron.left" : "gearshape", active: showSettings, help: showSettings ? "返回" : "设置") {
                     withAnimation(reduced ? nil : .easeInOut(duration: 0.18)) { showSettings.toggle() }
                 }
                 .keyboardShortcut(",", modifiers: .command)
                 HeaderIconButton(model: model, icon: model.light ? "moon.stars.fill" : "sun.max.fill", help: model.light ? "切换到深海" : "切换到日间") {
-                    model.light.toggle()
+                    withAnimation(reduced ? nil : .easeInOut(duration: 0.25)) { model.light.toggle() }
                 }
                 .keyboardShortcut("d", modifiers: .command)
                 HeaderIconButton(model: model, icon: "power", help: "退出菜鱼 Mac 小助手") {
@@ -355,12 +374,18 @@ struct Dashboard: View {
 
     // MARK: 剪贴板
 
+    private func matchesClip(_ text: String) -> Bool {
+        guard !search.isEmpty else { return true }
+        if text.localizedCaseInsensitiveContains(search) { return true }
+        return (model.clipboardSources[text] ?? "").localizedCaseInsensitiveContains(search)
+    }
+
     private var visiblePinned: [String] {
-        model.pinned.filter { search.isEmpty || $0.localizedCaseInsensitiveContains(search) }
+        model.pinned.filter(matchesClip)
     }
 
     private var visibleHistory: [String] {
-        model.history.filter { !model.pinned.contains($0) && (search.isEmpty || $0.localizedCaseInsensitiveContains(search)) }
+        model.history.filter { !model.pinned.contains($0) && matchesClip($0) }
     }
 
     private var hasRecords: Bool { !model.history.isEmpty || !model.pinned.isEmpty }
@@ -461,6 +486,7 @@ private struct ClipboardRow: View {
     let query: String
     let pinned: Bool
     @State private var hover = false
+    @Environment(\.accessibilityReduceMotion) private var reduced
 
     private var highlighted: AttributedString {
         var string = AttributedString(text)
@@ -483,8 +509,20 @@ private struct ClipboardRow: View {
             Button { model.copy(text) } label: {
                 HStack(alignment: .top, spacing: 7) {
                     Image(systemName: pinned ? "pin.fill" : "doc.on.doc").font(.system(size: 10)).foregroundColor(model.mint.opacity(0.85)).padding(.top, 1)
-                    Text(highlighted).font(.system(size: 12)).lineLimit(2).multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(highlighted).font(.system(size: 12)).lineLimit(2).multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if let source = model.clipboardSources[text], !source.isEmpty {
+                            HStack(spacing: 3) {
+                                Image(systemName: "app").font(.system(size: 7.5, weight: .semibold))
+                                Text(source).font(.system(size: 9, weight: .medium)).lineLimit(1)
+                            }
+                            .foregroundColor(model.muted)
+                            .padding(.horizontal, 5).padding(.vertical, 1.5)
+                            .background(model.muted.opacity(0.10), in: Capsule())
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }
             }.buttonStyle(.plain)
             Button { model.togglePin(text) } label: {
@@ -503,7 +541,7 @@ private struct ClipboardRow: View {
         .background(model.surface.opacity(pinned ? 0.94 : hover ? 0.92 : 0.78), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(pinned || hover ? model.mint.opacity(pinned ? 0.25 : 0.16) : model.hairline.opacity(0.6), lineWidth: 1))
         .onHover { hover = $0 }
-        .animation(.easeOut(duration: 0.12), value: hover)
+        .animation(reduced ? nil : .easeOut(duration: 0.12), value: hover)
     }
 }
 

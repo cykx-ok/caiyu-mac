@@ -493,7 +493,12 @@ private let pondEventTapCallback: CGEventTapCallBack = { _, type, event, userInf
 final class Pond: ObservableObject {
     static let storage = "caiyu.pond.v1"
     private static let recovery = "caiyu.pond.v1.unreadable"
-    private static let autoKey = "caiyu.pond.auto"
+    static let autoKey = "caiyu.pond.auto"
+
+    /// 键盘监听默认开启：只有用户明确暂停（写入 false）才保持关闭。
+    static func wantsAuto(in defaults: UserDefaults?) -> Bool {
+        defaults?.object(forKey: autoKey) as? Bool ?? true
+    }
     private let defaults: UserDefaults?
     private var tap: CFMachPort?
     private var tapSource: CFRunLoopSource?
@@ -648,9 +653,10 @@ final class Pond: ObservableObject {
         save()
     }
 
-    /// 上次是用户自己开启的统计，且系统已授权，启动时直接续上；不主动弹系统授权。
+    /// 默认开启；系统已授权时启动直接续上，不主动弹系统授权。
+    /// 未授权时标记 needsPermission，等用户在权限向导或系统设置授权后自动开始。
     func resume() {
-        guard storageIssue == nil, defaults?.bool(forKey: Self.autoKey) == true, !enabled else { return }
+        guard storageIssue == nil, Self.wantsAuto(in: defaults), !enabled else { return }
         guard CGPreflightListenEventAccess() else { needsPermission = true; return }
         guard armTap() else { needsPermission = true; return }
         needsPermission = false
@@ -690,7 +696,7 @@ final class Pond: ObservableObject {
         let allowed = CGPreflightListenEventAccess()
         guard allowed else {
             if enabled { enabled = false; stopTap() }
-            if pendingStart || defaults?.bool(forKey: Self.autoKey) == true || needsPermission {
+            if pendingStart || Self.wantsAuto(in: defaults) || needsPermission {
                 needsPermission = true
             }
             return
@@ -701,7 +707,7 @@ final class Pond: ObservableObject {
             } else if !armTap() { enabled = false; needsPermission = true }
             return
         }
-        if pendingStart || defaults?.bool(forKey: Self.autoKey) == true {
+        if pendingStart || Self.wantsAuto(in: defaults) {
             guard armTap() else { needsPermission = true; return }
             if pendingStart {
                 pendingStart = false
@@ -710,7 +716,6 @@ final class Pond: ObservableObject {
             enabled = true
             needsPermission = false
         } else if needsPermission {
-            // 用户已在系统设置里开启权限：清掉过期提醒，统计仍由用户点「开启统计」启动。
             needsPermission = false
         }
     }

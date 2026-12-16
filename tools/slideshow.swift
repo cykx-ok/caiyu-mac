@@ -51,22 +51,19 @@ case "insights":
     ]
 case "current":
     slides = [
-        Slide(file: "sea-onboarding.png", caption: "新手设置 · 逐项检测并申请系统权限", width: 470),
-        Slide(file: "day-onboarding-summary.png", caption: "权限总览 · 已授权状态一眼可见", width: 470),
-        Slide(file: "sea-hardware-kernel.png", caption: "硬件 · 内核态、P/E 逐核与负载", width: 500),
-        Slide(file: "sea-hardware-screen.png", caption: "屏幕 · 实时帧率与亮度时间流", width: 500),
-        Slide(file: "sea-hardware-clicks.png", caption: "点击 · 今日、会话与近 7 天左右键", width: 500),
-        Slide(file: "sea-battery.png", caption: "电池 · 健康度、净功率与预计时间", width: 500),
-        Slide(file: "sea-battery-plugged.png", caption: "电池 · 插电时电源适配器怎么读", width: 500),
-        Slide(file: "sea-lab-wifi.png", caption: "实验室 · Wi‑Fi 测点与距离粗估", width: 500),
-        Slide(file: "sea-lab-windows.png", caption: "实验室 · 窗口标签管理", width: 500),
-        Slide(file: "sea-lab-screenshot.png", caption: "实验室 · 截图钉桌面与本机 OCR", width: 500),
-        Slide(file: "sea-widgets-center.png", caption: "组件中心 · 原生预览与探索模板", width: 500),
-        Slide(file: "sea-widget-battery.png", caption: "电池卡片 · 净功率 / 电源适配器", width: 468),
-        Slide(file: "sea-insights.png", caption: "活动 · 活跃时段与开屏次数", width: 500),
-        Slide(file: "sea-276-heatmap.png", caption: "键盘热力图 · 窄屏 Mac 布局", width: 470),
-        Slide(file: "sea-356-overview.png", caption: "键盘记录 · 阶段与今日统计", width: 470),
-        Slide(file: "sea-356-collection.png", caption: "里程碑 · 键帽式记录与解锁", width: 470),
+        Slide(file: "sea-onboarding.png", caption: "新手设置 · 逐项检测并按需申请权限", width: 470),
+        Slide(file: "day-battery-plugged.png", caption: "电池 · 净功率与电源适配器功率分开说明", width: 500),
+        Slide(file: "day-fan.png", caption: "风扇 · 实时转速、温度与手动调速", width: 500),
+        Slide(file: "day-276-overview.png", caption: "键盘记录 · 只记键位节奏，不记输入内容", width: 400),
+        Slide(file: "sea-276-heatmap.png", caption: "热力图 · Mac / Windows 两种键位布局", width: 400),
+        Slide(file: "day-clipboard.png", caption: "剪贴板 · 50 条内存历史、置顶与搜索", width: 500),
+        Slide(file: "day-lab-windows.png", caption: "窗口 · 进入页面自动读取，带 CPU / 内存", width: 520),
+        Slide(file: "day-lab-wifi.png", caption: "Wi‑Fi 实验室 · 信号测点与距离粗估", width: 500),
+        Slide(file: "day-lab-screenshot.png", caption: "截图工作台 · 区域 / 窗口 / 全屏与本机 OCR", width: 500),
+        Slide(file: "day-widgets-center.png", caption: "组件中心 · 五张桌面卡片，默认全关", width: 500),
+        Slide(file: "day-menubar.png", caption: "菜单栏整理 · 收起拥挤的菜单栏图标", width: 500),
+        Slide(file: "day-command-center.png", caption: "全景调度台 · 窗口网格、资源占用与跳转", width: 580),
+        Slide(file: "sea-command-center-list.png", caption: "全景调度台 · 按应用分组列表与快捷操作", width: 580),
     ]
 default: slides = general
 }

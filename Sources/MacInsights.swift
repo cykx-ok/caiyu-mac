@@ -187,11 +187,41 @@ struct MacInsightsView: View {
     private var resources: some View {
         let usage = model.usage
         return VStack(alignment: .leading, spacing: 10) {
-            heading("系统资源", icon: "cpu")
+            HStack(spacing: 8) {
+                heading("系统资源", icon: "cpu")
+                Spacer(minLength: 4)
+                Button {
+                    CommandCenterController.shared.show()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "rectangle.3.group.fill").font(.system(size: 9.5, weight: .semibold))
+                        Text("全景调度台").font(.system(size: 10.5, weight: .semibold))
+                    }
+                    .foregroundColor(model.mint)
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(model.mint.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(model.pond.isPreview)
+                .help("全屏查看所有窗口与 CPU / 内存排行（⌥Space）")
+            }
             HStack {
                 metric("CPU", usage.cpu.map { "\($0)%" } ?? "—")
                 metric("内存", usage.memory.map { "\($0)%" } ?? "—")
                 metric("磁盘已用", usage.disk.map { "\($0)%" } ?? "—")
+            }
+            if usage.cpuHistory.count >= 2 || usage.memoryHistory.count >= 2 {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("CPU 近 1 分钟").font(.system(size: 10, weight: .medium)).foregroundColor(model.muted)
+                        CaiyuSparkline(model: model, values: usage.cpuHistory, color: model.mint).frame(height: 24)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("内存近 1 分钟").font(.system(size: 10, weight: .medium)).foregroundColor(model.muted)
+                        CaiyuSparkline(model: model, values: usage.memoryHistory, color: model.sky).frame(height: 24)
+                    }
+                }
+                .padding(.top, 2)
             }
             if let free = usage.diskFreeBytes {
                 note("数据卷可用空间  \(ActivityFormatting.bytes(free))")

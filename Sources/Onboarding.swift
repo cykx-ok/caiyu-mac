@@ -35,8 +35,8 @@ enum SystemPermission: String, CaseIterable, Identifiable {
     var subtitle: String {
         switch self {
         case .inputMonitoring: return "用于「键盘记录」后台统计"
-        case .accessibility: return "用于窗口标签管理与充电上限"
-        case .screenRecording: return "用于实验室的区域截图"
+        case .accessibility: return "用于窗口 / 全景调度台、充电上限与菜单栏图标整理"
+        case .screenRecording: return "用于「截图」页的区域截图"
         case .notifications: return "用于断网提醒"
         }
     }
@@ -46,7 +46,7 @@ enum SystemPermission: String, CaseIterable, Identifiable {
         case .inputMonitoring:
             return "允许菜鱼读取按键按下与松开事件，用来累计键位次数、热力图和里程碑。"
         case .accessibility:
-            return "允许读取和排列其他应用的窗口位置，并在你点击充电上限时操作系统滑块。"
+            return "允许读取和排列其他应用的窗口位置、识别菜单栏中的应用图标，并在你点击充电上限时操作系统滑块。"
         case .screenRecording:
             return "允许使用系统交互式区域截图，把选区图片钉在桌面或做本机 OCR。"
         case .notifications:
@@ -59,11 +59,11 @@ enum SystemPermission: String, CaseIterable, Identifiable {
         case .inputMonitoring:
             return "只监听事件计数，不保存输入内容、顺序、剪贴板或应用名；暂停或退出即停止。"
         case .accessibility:
-            return "只在你点「读取窗口」或充电上限时读取；窗口标题不写入历史，离开页面即清空。"
+            return "窗口信息只在打开「窗口」页、呼出切换面板或全景调度台时读取，窗口标题不写入历史；菜单栏图标整理只读取哪些应用在菜单栏显示图标，隐藏名单与已见过的应用名称仅保存在本机，不同步、不上传。"
         case .screenRecording:
             return "只在你主动使用区域截图时截取所选区域，不抓整屏，也不后台上传。"
         case .notifications:
-            return "只使用本机系统通知；不会上传数据。授权后仍需在设置中开启「断网时通知」。"
+            return "只使用本机系统通知；不会上传数据。断网提醒默认开启，授权后自动生效，可在设置中关闭。"
         }
     }
 
@@ -285,19 +285,19 @@ final class PermissionCenter: ObservableObject {
             let granted = probe.requestInputMonitoring()
             publish(resolved(granted, for: permission), for: permission)
             messages[permission] = granted
-                ? "输入监控已授权，可以继续。需要时到「键盘记录」页点「开启统计」。"
+                ? "输入监控已授权，键盘记录会自动开始统计。"
                 : "已请求输入监控权限。请到「系统设置 → 隐私与安全性 → 输入监控」打开菜鱼，返回后会自动刷新。"
         case .accessibility:
             let granted = probe.requestAccessibility()
             publish(resolved(granted, for: permission), for: permission)
             messages[permission] = granted
-                ? "辅助功能已授权，可以继续。可在「实验室 → 窗口」读取窗口，或在电池页调整充电上限。"
+                ? "辅助功能已授权，可以继续。打开「窗口」页会自动显示窗口与 CPU / 内存，也可在电池页调整充电上限或整理菜单栏图标。"
                 : "已请求辅助功能权限。请在「系统设置 → 隐私与安全性 → 辅助功能」打开菜鱼，返回后会自动刷新。"
         case .screenRecording:
             let granted = probe.requestScreenRecording()
             publish(resolved(granted, for: permission), for: permission)
             messages[permission] = granted
-                ? "屏幕录制已授权，可以继续。可到「实验室 → 截图」使用区域截图。"
+                ? "屏幕录制已授权，可以继续。可到「截图」页使用区域截图或快捷键。"
                 : "已请求屏幕录制权限。macOS 可能要求退出并重新打开菜鱼后生效；返回后会自动刷新。"
         case .notifications:
             probe.requestNotifications { [weak self] state, detail in
@@ -305,7 +305,7 @@ final class PermissionCenter: ObservableObject {
                 self.publish(state, for: permission)
                 switch state {
                 case .granted:
-                    self.messages[permission] = "通知已授权。可在设置中开启「断网时通知」。"
+                    self.messages[permission] = "通知已授权，「断网时通知」默认开启并自动生效。"
                 case .denied:
                     self.messages[permission] = detail.map { "通知授权失败：\($0)" }
                         ?? "未获得通知授权，可在系统设置中手动开启。"
@@ -694,7 +694,7 @@ enum OnboardingCheck {
         model.beginOnboarding()
         expect(model.showOnboarding && model.permissions.step == 0, "begin onboarding resets step")
         model.navigateToLab(.wifi)
-        expect(!model.showOnboarding && model.page == AppPage.lab, "navigation exits onboarding")
+        expect(!model.showOnboarding && model.page == AppPage.wifi, "navigation exits onboarding")
         model.beginOnboarding()
         model.finishOnboarding()
         expect(!model.showOnboarding, "finish onboarding")

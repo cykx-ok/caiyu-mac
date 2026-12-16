@@ -59,6 +59,26 @@ struct SettingsView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                section("快捷面板与快捷键") {
+                    settingRow("macwindow.on.rectangle", "左键点击菜单栏图标打开全景调度台",
+                               "默认关闭：左键打开小面板；开启后左键直达全屏界面，右键菜单不变", isOn: $model.menuClickOverview)
+                    ShortcutRecorderRow(model: model, action: .windowSwitcher)
+                    Divider().opacity(0.5)
+                    ShortcutRecorderRow(model: model, action: .commandCenter)
+                    Divider().opacity(0.5)
+                    ShortcutRecorderRow(model: model, action: .regionCapture)
+                    HStack(spacing: 8) {
+                        Button {
+                            CommandCenterController.shared.show()
+                        } label: {
+                            Label("立即打开全景调度台", systemImage: "rectangle.3.group")
+                        }
+                        .buttonStyle(PondActionStyle(model: model, prominent: true))
+                        .disabled(model.pond.isPreview)
+                        Spacer(minLength: 0)
+                        Text("全屏查看窗口与 CPU / 内存").font(.system(size: 10.5)).foregroundColor(model.muted)
+                    }
+                }
                 section("活动与网络") {
                     settingRow("arrow.up.arrow.down", "菜单栏显示实时网速", "下载与上传速率；关闭后恢复菜鱼图标", isOn: $model.menuBarNetwork)
                     if let issue = model.activityStorageIssue {
@@ -81,7 +101,7 @@ struct SettingsView: View {
                         .help("工作标记是本机偏好，保留到你取消或清除数据。")
                     }
                     settingRow("chart.xyaxis.line", "保存网络历史", "按日记录流量、上下行峰值和路径断连，保留 30 天", isOn: $model.trackingNetwork)
-                    settingRow("wifi", "断网时通知", "网络路径从可用变为不可用时提醒；默认关闭", isOn: $model.networkAlerts)
+                    settingRow("wifi", "断网时通知", "网络路径从可用变为不可用时提醒；默认开启，需允许系统通知", isOn: $model.networkAlerts)
                     Text("活动与键盘记录分开保存。仅本机保留前台应用名称、标识和时长等汇总；不读窗口标题、网页地址或输入内容，也不主动探测外网。断网提醒需允许系统通知。")
                         .font(.system(size: 12)).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
                     if !model.networkAlertMessage.isEmpty {
@@ -115,7 +135,7 @@ struct SettingsView: View {
                     settingRow("battery.75", "电池", "电量、电池净功率与充电器额定功率", isOn: model.binding(for: .battery))
                     settingRow("display", "屏幕", "亮度、刷新率与今日活跃时长", isOn: model.binding(for: .screen))
                     settingRow("clock", "时钟", "大号时间、日期问候与今日进度", isOn: model.binding(for: .clock))
-                    Text("更细的卡片选项、原生预览和模板在「组件」页管理；键盘统计只在键盘记录页。")
+                    Text("首次安装默认全部关闭，按需开启；更细的卡片选项、原生预览和模板在「组件」页管理。")
                         .font(.system(size: 11)).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
                 }
                 section("键盘记录数据") {
