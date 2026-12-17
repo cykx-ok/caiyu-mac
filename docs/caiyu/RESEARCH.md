@@ -1,3 +1,11 @@
+# 菜鱼 0.10.0 之后的全面竞品复盘（2026-12-17）
+
+- 阅读 20 余款公开竞品/文档（Ice / Ice 2 / Bartender 6 / AltTab / DockDoor / Stats / iStat Menus / iStatistica / Macs Fan Control / TG Pro / AlDente / Tend / Maclip / Maccy / Paste / Raycast / WhatPulse / Pulse / Timing / CleanShot X / Shottr / WiFi Explorer / NetSpot / 桌面组件产品 / Sparkle / Apple 公证文档），形成 **33 项可落地优化点**（10 项 P0、21 项 P1、2 项 P2）。
+- 完整报告、竞品依据、0.10.0 现状、验收标准与不跟进边界见：[`COMPETITOR_AUDIT_2026-12.md`](COMPETITOR_AUDIT_2026-12.md)。
+- 核心结论：0.10.0 已补齐功能宽度；下一步优先补“菜单栏三分区与拥挤预警、全局命令面板、全景 3.0 可操作预览、统一提醒中心、剪贴板隐私与保留、风扇曲线/电池养护、截图 2.0”。
+
+---
+
 # 菜鱼 0.9.0 · 功率文案、键盘记录清理与双架构发布（2026-12-16）
 
 0.9.0 处理三类反馈：电池页「适配器功率」看不懂、键盘记录仍有鱼塘遗留与权限状态问题、GitHub 发布需要同时支持 Intel 与 Apple Silicon 并标注系统要求。
