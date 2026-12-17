@@ -1,3 +1,4 @@
+import AppKit
 import CoreWLAN
 import SwiftUI
 
@@ -185,7 +186,7 @@ final class WiFiLabModel: ObservableObject {
     @Published private(set) var store = WiFiLabStore()
     @Published private(set) var current = WiFiReading()
     @Published var place = ""
-    @Published private(set) var message = ""
+    @Published fileprivate(set) var message = ""
     @Published private(set) var storageIssue: String?
     let preview: Bool
     private let defaults: UserDefaults?
@@ -318,6 +319,7 @@ struct WiFiLabView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            healthCard
             currentCard
             recordCard
             calibrationCard
@@ -341,6 +343,96 @@ struct WiFiLabView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
+    }
+
+    private var healthCard: some View {
+        let reading = lab.current
+        let score: Int? = reading.rssi.map { rssi in
+            var value: Double
+            switch rssi {
+            case (-50)...(-1): value = 100
+            case (-60)...(-51): value = 100 - Double(-50 - rssi) * 1.5
+            case (-70)...(-61): value = 85 - Double(-60 - rssi) * 1.5
+            case (-80)...(-71): value = 70 - Double(-70 - rssi) * 2.0
+            default: value = max(10, 50 - Double(-80 - rssi) * 3.0)
+            }
+            if let tx = reading.txRate {
+                value += tx >= 400 ? 0 : tx >= 100 ? -6 : -14
+            }
+            return Int(min(100, max(0, value.rounded())))
+        }
+        let label: String
+        let tint: Color
+        if let score {
+            if score >= 85 { label = "连接健康 · 很稳"; tint = model.mint }
+            else if score >= 65 { label = "连接健康 · 良好"; tint = model.mint }
+            else if score >= 45 { label = "连接健康 · 偏弱"; tint = model.apricot }
+            else { label = "连接健康 · 较差"; tint = model.coral }
+        } else {
+            label = "未读取到 Wi‑Fi 信号"
+            tint = model.muted
+        }
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 7) {
+                Label("连接健康", systemImage: "waveform.path.ecg.rectangle")
+                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                Spacer(minLength: 3)
+                StatusChip(text: label, icon: score == nil ? "wifi.slash" : "checkmark.circle.fill", color: tint)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(score.map { "\($0)" } ?? "—").font(.system(size: 28, weight: .bold, design: .rounded)).foregroundColor(tint).monospacedDigit()
+                Text("/ 100").font(.system(size: 11, weight: .medium)).foregroundColor(model.muted)
+                Spacer(minLength: 3)
+                VStack(alignment: .trailing, spacing: 1) {
+                    Text(reading.rssi.map { "\($0) dBm" } ?? "RSSI —").font(.system(size: 11.5, weight: .semibold)).monospacedDigit()
+                    Text("\(reading.band ?? "—") · \(reading.txRate.map { "\(Int($0)) Mbps" } ?? "速率 —")").font(.system(size: 10)).foregroundColor(model.muted)
+                }
+            }
+            Text(healthAdvice(score: score, reading: reading))
+                .font(.system(size: 10.5)).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 6) {
+                Button("导出诊断报告") { exportReport(score: score) }
+                    .buttonStyle(PondActionStyle(model: model, prominent: true))
+                Spacer(minLength: 0)
+                Text("不含 SSID / BSSID").font(.system(size: 9.5)).foregroundColor(model.muted)
+            }
+        }
+        .caiyuCard(model, shadow: false)
+    }
+
+    private func healthAdvice(score: Int?, reading: WiFiReading) -> String {
+        guard let score else { return "连接到 Wi‑Fi 后即可给出基于 RSSI 与协商速率的粗估分数；不读取热点名称或位置。" }
+        var tips: [String] = []
+        if score < 65 { tips.append("离路由器更近一些，或减少墙体遮挡") }
+        if let channel = reading.channel, channel <= 14 { tips.append("2.4 GHz 信道较拥挤，可尝试 5 GHz") }
+        if let rate = reading.txRate, rate < 200 { tips.append("协商速率偏低，检查是否连接到旧频段") }
+        return tips.isEmpty ? "当前信号强度与协商速率都不错；本分数只看 RSSI 与速率粗估，不代表实际测速。" : "建议：" + tips.joined(separator: "；") + "。本分数只看 RSSI 与速率粗估，不代表实际测速。"
+    }
+
+    private func exportReport(score: Int?) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "Caiyu-WiFi-Report.json"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let df = ISO8601DateFormatter()
+        let reading = lab.current
+        let report: [String: Any] = [
+            "format": "caiyu-wifi-report",
+            "version": 1,
+            "generatedAt": df.string(from: Date()),
+            "rssi": reading.rssi ?? NSNull(),
+            "channel": reading.channel ?? NSNull(),
+            "band": reading.band ?? NSNull(),
+            "txRate": reading.txRate ?? NSNull(),
+            "healthScore": score ?? NSNull(),
+            "calibration": ["reference": lab.store.calibration.reference, "exponent": lab.store.calibration.exponent],
+            "places": lab.store.summaries().map { ["place": $0.place, "count": $0.count, "averageRSSI": $0.average] },
+            "notes": ["仅本机生成，不上传。", "不包含热点名称、BSSID 或精确位置。", "健康分数为 RSSI 与协商速率粗估，不代表实际测速。"],
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: url, options: .atomic)
+            lab.message = "已导出：\(url.lastPathComponent)"
+        }
     }
 
     private var currentCard: some View {

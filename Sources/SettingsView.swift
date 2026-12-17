@@ -13,6 +13,7 @@ struct SettingsView: View {
     @State private var confirmReset = false
     @State private var confirmClearActivity = false
     @State private var activityMessage = ""
+    @State private var settingsQuery = ""
 
     init(model: Monitor) {
         self.model = model
@@ -27,6 +28,23 @@ struct SettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 10.5, weight: .semibold)).foregroundColor(model.muted)
+                    TextField("搜索设置快捷开关，例如 提醒 / 风扇 / 加密 / 胶囊", text: $settingsQuery)
+                        .textFieldStyle(.plain).font(.system(size: 11.5))
+                        .accessibilityLabel("搜索设置")
+                    if !settingsQuery.isEmpty {
+                        Button { settingsQuery = "" } label: {
+                            Image(systemName: "xmark.circle.fill").font(.system(size: 10.5)).foregroundColor(model.muted)
+                        }.buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 9).padding(.vertical, 6)
+                .background(model.surface.opacity(0.78), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(model.hairline, lineWidth: 1))
+                if !settingsQuery.isEmpty {
+                    SettingsQuickFind(model: model, query: settingsQuery)
+                }
                 section("新手设置与权限") {
                     HStack(spacing: 8) {
                         label("sparkles", "权限向导", "逐项检测输入监控、辅助功能、屏幕录制与通知")
@@ -163,6 +181,8 @@ struct SettingsView: View {
                         Text(backupMessage).font(.caption).foregroundColor(model.ink).fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                SettingsAdvancedView(model: model)
+                    .id("advanced-settings")
                 HStack(spacing: 6) {
                     Text("菜鱼 Mac 小助手 v\(version)").font(.caption2).foregroundColor(model.muted)
                     Spacer()
@@ -268,6 +288,79 @@ struct SettingsView: View {
         }
     }
 
+}
+
+struct SettingsQuickFind: View {
+    @ObservedObject var model: Monitor
+    let query: String
+    @ObservedObject private var fan: FanControl
+
+    init(model: Monitor, query: String) {
+        self.model = model
+        self.query = query
+        _fan = ObservedObject(wrappedValue: model.fan)
+    }
+
+    private var entries: [(title: String, detail: String, keywords: String, binding: Binding<Bool>?)] {
+        [
+            ("菜单栏实时网速", "两行 / 合并 CPU 槽位", "menubar network 网速 菜单栏", $model.menuBarNetwork),
+            ("菜单栏拥挤预警", "图标过多时提示", "menubar crowding 拥挤 菜单栏", $model.menuBarCrowdingWarn),
+            ("菜单栏图标整理", "三分区 / 预设 / 单项热键", "menubar organizer 菜单栏 整理", Binding(get: { model.menuBarOrganizerEnabled }, set: { model.setMenuBarOrganizer($0) })),
+            ("省电模式", "后台 6 秒采样", "efficiency power 省电 采样 能效", $model.efficiencyMode),
+            ("自适应采样", "电池供电时 4 秒采样", "adaptive sampling 采样 电池", $model.adaptiveSampling),
+            ("状态胶囊", "顶部浮动资源条", "glance capsule 胶囊 状态", $model.glanceBarEnabled),
+            ("剪贴板加密落盘", "AES-GCM + 钥匙串密钥", "clipboard encrypt 加密 剪贴板 隐私", $model.clipboardPersist),
+            ("剪贴板隐私暂停", "暂停记录新复制内容", "clipboard pause 剪贴板 暂停 隐私", $model.clipboardPaused),
+            ("电池养护计划", "80% 上限 / 定时 / 温度提醒", "battery care 电池 养护 上限 温度", Binding(get: { model.batteryPlan.enabled }, set: { var p = model.batteryPlan; p.enabled = $0; model.batteryPlan = p })),
+            ("风扇温控曲线", "四段温度曲线 / 交直流预设", "fan curve 风扇 曲线 温控", Binding(get: { fan.curve.enabled }, set: { fan.setCurveEnabled($0) })),
+            ("CPU 提醒阈值", "阈值、静音与记录在「本页 → 统一提醒中心」", "alert cpu 提醒 阈值 通知", Binding(get: { model.alertRules.cpuEnabled }, set: { var r = model.alertRules; r.cpuEnabled = $0; model.alertRules = r })),
+            ("设置备份与诊断", "导出 / 导入 / 诊断包在「本页 → 备份、历史、诊断与更新」", "backup diagnostic 备份 诊断 导出", nil),
+        ]
+    }
+
+    private var filtered: [(title: String, detail: String, keywords: String, binding: Binding<Bool>?)] {
+        let tokens = query.lowercased().split(whereSeparator: { $0 == " " }).map(String.init)
+        return entries.filter { entry in
+            let haystack = (entry.title + " " + entry.detail + " " + entry.keywords).lowercased()
+            return tokens.allSatisfy { haystack.contains($0) }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text("设置搜索 · \(filtered.count) 项").font(.system(size: 10, weight: .semibold)).foregroundColor(model.muted)
+                Spacer(minLength: 0)
+                Text("与下方开关同步").font(.system(size: 9.5)).foregroundColor(model.muted)
+            }
+            if filtered.isEmpty {
+                Text("没有找到匹配的快捷开关；可输入「提醒」「风扇」「剪贴板」「电池」。")
+                    .font(.system(size: 10.5)).foregroundColor(model.muted).padding(.vertical, 4)
+            } else {
+                ForEach(Array(filtered.enumerated()), id: \.offset) { _, entry in
+                    HStack(spacing: 7) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(entry.title).font(.system(size: 11.5, weight: .medium))
+                            Text(entry.detail).font(.system(size: 9.5)).foregroundColor(model.muted).lineLimit(1)
+                        }
+                        Spacer(minLength: 3)
+                        if let binding = entry.binding {
+                            CaiyuSwitch(model: model, label: entry.title, isOn: binding)
+                        } else {
+                            Text("见下方").font(.system(size: 10, weight: .medium)).foregroundColor(model.muted)
+                                .padding(.horizontal, 7).padding(.vertical, 3)
+                                .background(model.muted.opacity(0.10), in: Capsule())
+                        }
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 5)
+                    .background(model.surface.opacity(0.66), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+            }
+        }
+        .padding(8)
+        .background(model.mint.opacity(0.055), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(model.mint.opacity(0.18), lineWidth: 1))
+    }
 }
 
 struct PondArchiveDocument: FileDocument {

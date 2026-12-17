@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import Combine
 import SwiftUI
+import UniformTypeIdentifiers
 
 // MARK: - 设置键与模型
 
@@ -309,11 +310,25 @@ final class MenuBarOrganizerController: NSObject {
                     let key = configKey(allowed)
                     if key != activeConfigKey {
                         busy = true
-                        activateNative(allowed: allowed, key: key, request: collapseRequest)
+                        activateNative(allowed: allowed, key: key, request: collapseRequest, collapsed: true)
                     }
                 }
             } else {
-                if nativeHandle != nil { invalidateNativeHandle() }
+                let always = model.menuBarOrganizerAlwaysHiddenApps
+                if !always.isEmpty && !busy && AXIsProcessTrusted() {
+                    let allowed = allowedBundles(onlyAlways: true)
+                    let key = "always|" + configKey(allowed)
+                    if nativeHandle != nil && key == activeConfigKey {
+                        // 已按始终隐藏名单生效；保持展开状态不重复激活。
+                    } else if nativeHandle == nil && activeConfigKey != nil && activeConfigKey?.hasPrefix("always|") == true {
+                        // 配置未变时避免重复扫描。
+                    } else {
+                        busy = true
+                        activateNative(allowed: allowed, key: key, request: collapseRequest, collapsed: false)
+                    }
+                } else if nativeHandle != nil {
+                    invalidateNativeHandle()
+                }
                 if launch || model.menuBarOrganizerApps.isEmpty { rescanIfNeeded(force: true) }
                 if launch && model.menuBarOrganizerStartCollapsed {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
@@ -434,12 +449,12 @@ final class MenuBarOrganizerController: NSObject {
                 let allowed = self.allowedBundles()
                 let key = self.configKey(allowed)
                 self.busy = true
-                self.activateNative(allowed: allowed, key: key, request: request)
+                self.activateNative(allowed: allowed, key: key, request: request, collapsed: true)
             }
         }
     }
 
-    private func activateNative(allowed: [String], key: String, request: Int) {
+    private func activateNative(allowed: [String], key: String, request: Int, collapsed: Bool = true) {
         nativeGeneration += 1
         let generation = nativeGeneration
         invalidateNativeHandle()
@@ -459,7 +474,7 @@ final class MenuBarOrganizerController: NSObject {
             if let assertion, error == nil {
                 self.nativeHandle = assertion
                 self.activeConfigKey = key
-                self.model.setMenuBarOrganizerCollapsed(true)
+                self.model.setMenuBarOrganizerCollapsed(collapsed)
                 self.model.menuBarOrganizerMessage = ""
                 self.updateArrow()
             } else {
@@ -489,20 +504,50 @@ final class MenuBarOrganizerController: NSObject {
         if userInitiated { armAutoHideIfNeeded() }
     }
 
+    /// 打开指定应用的菜单栏单项（用于行内按钮与固定槽位热键）。
+    func openMenuItem(_ bundleID: String) {
+        guard let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == bundleID }) else {
+            model.menuBarOrganizerMessage = "应用当前未运行，无法打开它的菜单栏图标。"
+            return
+        }
+        if model.menuBarOrganizerCollapsed { expand(userInitiated: false) }
+        let pid = app.processIdentifier
+        let name = app.localizedName ?? bundleID
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            let ax = AXUIElementCreateApplication(pid)
+            var barValue: CFTypeRef?
+            if AXUIElementCopyAttributeValue(ax, "AXExtrasMenuBar" as CFString, &barValue) == .success,
+               let bar = barValue {
+                var childrenValue: CFTypeRef?
+                if AXUIElementCopyAttributeValue(bar as! AXUIElement, kAXChildrenAttribute as CFString, &childrenValue) == .success,
+                   let children = childrenValue as? [AXUIElement], let first = children.first,
+                   AXUIElementPerformAction(first, kAXPressAction as CFString) == .success {
+                    DispatchQueue.main.async { self?.model.menuBarOrganizerMessage = "" }
+                    return
+                }
+            }
+            DispatchQueue.main.async {
+                self?.model.menuBarOrganizerMessage = "无法用辅助功能打开「\(name)」的菜单；可先手动点它的菜单栏图标。"
+            }
+        }
+    }
+
     private func invalidateNativeHandle() {
         if let nativeHandle { MenuBarNativeVisibility.invalidate(nativeHandle) }
         nativeHandle = nil
         activeConfigKey = nil
     }
 
-    private func effectiveHiddenApps() -> Set<String> {
-        let hidden = model.menuBarOrganizerHiddenApps
+    private func effectiveHiddenApps(onlyAlways: Bool = false) -> Set<String> {
+        let hidden = model.menuBarOrganizerHiddenApps.union(model.menuBarOrganizerAlwaysHiddenApps)
+        let always = model.menuBarOrganizerAlwaysHiddenApps
         return Set(model.menuBarOrganizerApps.filter {
-            hidden.contains($0.bundleIdentifier) && !$0.isUnreadable && $0.itemCount > 0
+            (always.contains($0.bundleIdentifier) || (!onlyAlways && hidden.contains($0.bundleIdentifier)))
+                && !$0.isUnreadable && $0.itemCount > 0
         }.map(\.bundleIdentifier))
     }
 
-    private func allowedBundles() -> [String] {
+    private func allowedBundles(onlyAlways: Bool = false) -> [String] {
         // 以「当前运行的所有应用」为白名单基准，再减去用户确认隐藏的菜单栏应用。
         // 这样刚启动或暂时没读到的应用默认保持显示，不会因为清单不完整被误藏。
         var allowed = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
@@ -510,7 +555,7 @@ final class MenuBarOrganizerController: NSObject {
         for item in model.menuBarOrganizerApps where item.isUnreadable {
             allowed.insert(item.bundleIdentifier)
         }
-        allowed.subtract(effectiveHiddenApps())
+        allowed.subtract(effectiveHiddenApps(onlyAlways: onlyAlways))
         return allowed.sorted()
     }
 
@@ -570,7 +615,8 @@ final class MenuBarOrganizerController: NSObject {
         for item in scanned { knownNames[item.bundleIdentifier] = item.name }
         defaults.set(knownNames, forKey: MenuBarOrganizerKeys.knownNames)
         model.menuBarOrganizerApps = Self.mergeItems(
-            scanned: scanned, hidden: model.menuBarOrganizerHiddenApps, knownNames: knownNames
+            scanned: scanned, hidden: model.menuBarOrganizerHiddenApps.union(model.menuBarOrganizerAlwaysHiddenApps),
+            knownNames: knownNames
         )
     }
 
@@ -770,6 +816,9 @@ struct MenuBarOrganizerView: View {
     @ObservedObject var model: Monitor
     @ObservedObject private var permissions: PermissionCenter
     @Environment(\.pondStaticPreview) private var staticPreview
+    @State private var searchText = ""
+    @State private var presetName = ""
+    @State private var draggingID: String?
 
     init(model: Monitor) {
         self.model = model
@@ -790,22 +839,32 @@ struct MenuBarOrganizerView: View {
         }.count
     }
 
+    private var alwaysCount: Int {
+        model.menuBarOrganizerApps.filter {
+            model.menuBarOrganizerAlwaysHiddenApps.contains($0.bundleIdentifier) && !$0.isUnreadable
+        }.count
+    }
+
     private var selectedPresentCount: Int {
         model.menuBarOrganizerApps.filter {
-            model.menuBarOrganizerHiddenApps.contains($0.bundleIdentifier) && !$0.isUnreadable && $0.itemCount > 0
+            (model.menuBarOrganizerHiddenApps.contains($0.bundleIdentifier) || model.menuBarOrganizerAlwaysHiddenApps.contains($0.bundleIdentifier))
+                && !$0.isUnreadable && $0.itemCount > 0
         }.count
     }
 
     private var outsideVisibleCount: Int {
         model.menuBarOrganizerApps.filter {
             $0.isPresent && $0.outsideApplications && !$0.isUnreadable &&
-            !model.menuBarOrganizerHiddenApps.contains($0.bundleIdentifier)
+            !model.menuBarOrganizerHiddenApps.contains($0.bundleIdentifier) &&
+            !model.menuBarOrganizerAlwaysHiddenApps.contains($0.bundleIdentifier)
         }.count
     }
 
-    private var listHeight: CGFloat {
-        let rows = max(1, min(model.menuBarOrganizerApps.count, 4))
-        return CGFloat(rows) * 29 + CGFloat(max(rows - 1, 0)) * 2
+    private var filteredApps: [MenuBarAppItem] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let list = model.menuBarOrderedApps
+        guard !query.isEmpty else { return list }
+        return list.filter { $0.name.localizedCaseInsensitiveContains(query) || $0.bundleIdentifier.localizedCaseInsensitiveContains(query) }
     }
 
     var body: some View {
@@ -818,11 +877,15 @@ struct MenuBarOrganizerView: View {
                     } else if !accessibilityGranted {
                         permissionCard
                     } else {
+                        crowdingCard
                         appListCard
+                        pinnedCard
+                        presetCard
                     }
                 } else {
                     legacyCard
                 }
+                placementCard
                 behaviorCard
             } else {
                 introCard
@@ -912,7 +975,7 @@ struct MenuBarOrganizerView: View {
         } else if model.menuBarOrganizerScanning {
             StatusChip(text: "识别中", icon: "arrow.triangle.2.circlepath", color: model.apricot)
         } else if model.menuBarOrganizerCollapsed {
-            StatusChip(text: "已收起 \(max(selectedPresentCount, selectedCount)) 个", icon: "eye.slash.fill", color: model.mint)
+            StatusChip(text: "已收起 \(max(selectedPresentCount, selectedCount + alwaysCount)) 个", icon: "eye.slash.fill", color: model.mint)
         } else {
             StatusChip(text: "已展开", icon: "eye.fill", color: model.mint)
         }
@@ -923,7 +986,7 @@ struct MenuBarOrganizerView: View {
             return "把不常用的菜单栏图标收起来，给菜鱼和常用图标让出空间。"
         }
         if model.menuBarOrganizerNative {
-            return "macOS 原生隐藏 · 系统图标保持显示"
+            return "原生隐藏 · 三分区 · 拖拽排序 · 单项热键"
         }
         return "经典分隔线 · ⌘ 拖动图标分组"
     }
@@ -946,7 +1009,7 @@ struct MenuBarOrganizerView: View {
         VStack(alignment: .leading, spacing: 9) {
             Text("三步整理菜单栏").font(.system(size: 12.5, weight: .semibold))
             introStep(1, "开启整理", "菜单栏会出现一个箭头图标，随时收起或展开。")
-            introStep(2, "勾选应用", "在隐藏名单里打开想收起的应用；新图标默认显示。")
+            introStep(2, "选择分区", "把应用放进隐藏区或始终隐藏区；未选择的应用保持显示。")
             introStep(3, "一键收起", "点箭头、按 ⌥⌘M 或页内按钮，让隐藏区图标立即让位。")
             Divider().opacity(0.45)
             noteRow(icon: "lock.shield", text: model.menuBarOrganizerNative
@@ -1011,7 +1074,7 @@ struct MenuBarOrganizerView: View {
                     .background(model.apricot.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
                 VStack(alignment: .leading, spacing: 2) {
                     Text("需要辅助功能权限").font(.system(size: 12.5, weight: .semibold))
-                    Text("仅用于读取哪些应用在菜单栏显示图标；不读取窗口标题、剪贴板或输入内容。")
+                    Text("仅用于读取哪些应用在菜单栏显示图标，以及打开你点选的单项；不读取窗口标题、剪贴板或输入内容。")
                         .font(.system(size: 10.5)).foregroundColor(model.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -1030,17 +1093,49 @@ struct MenuBarOrganizerView: View {
         .caiyuCard(model, radius: 14, padding: 10, shadow: false)
     }
 
-    private var appListCard: some View {
-        VStack(alignment: .leading, spacing: 5) {
+    // MARK: 拥挤预警
+
+    private var crowdingCard: some View {
+        let estimate = model.crowdedEstimate()
+        return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                Text("隐藏名单").font(.system(size: 12.5, weight: .semibold))
-                Text("\(selectedCount) / \(hideableApps.count)")
-                    .font(.system(size: 10.5, weight: .medium)).foregroundColor(model.muted).monospacedDigit()
-                Spacer(minLength: 4)
-                if selectedCount > 0 {
-                    Button("全部取消") { model.clearMenuBarOrganizerHiddenApps() }
-                        .buttonStyle(.plain).font(.system(size: 10.5, weight: .medium)).foregroundColor(model.mint)
+                Image(systemName: estimate.level == 2 ? "exclamationmark.triangle.fill" : estimate.level == 1 ? "exclamationmark.circle.fill" : "gauge.with.dots.needle.33percent")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(estimate.level == 2 ? model.coral : estimate.level == 1 ? model.apricot : model.mint)
+                Text(estimate.level == 0 ? "菜单栏空间评估" : "菜单栏拥挤预警").font(.system(size: 11.5, weight: .semibold))
+                Spacer(minLength: 3)
+                Text(estimate.caption).font(.system(size: 10)).foregroundColor(model.muted).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            if estimate.level >= 1 && model.menuBarCrowdingWarn {
+                Text("把不常用的应用放进隐藏区，或开启合并样式；隐藏区收起后仍会为菜鱼保留位置。")
+                    .font(.system(size: 9.5)).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .caiyuCard(model, radius: 12, padding: 8, shadow: false)
+    }
+
+    // MARK: 三分区列表与拖拽
+
+    private var appListCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").font(.system(size: 10.5, weight: .semibold)).foregroundColor(model.muted)
+                TextField("搜索菜单栏应用或 Bundle ID", text: $searchText)
+                    .textFieldStyle(.plain).font(.system(size: 11))
+                    .accessibilityLabel("搜索菜单栏应用")
+                if !searchText.isEmpty {
+                    Button { searchText = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 10.5)).foregroundColor(model.muted) }
+                        .buttonStyle(.plain)
                 }
+            }
+            .padding(.horizontal, 8).padding(.vertical, 5)
+            .background(model.muted.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+            HStack(spacing: 5) {
+                legend("显示", count: hideableApps.count - selectedCount - alwaysCount, color: model.mint)
+                legend("收起", count: selectedCount, color: model.apricot)
+                legend("始终隐藏", count: alwaysCount, color: model.coral)
+                Spacer(minLength: 0)
             }
             if model.menuBarOrganizerApps.isEmpty {
                 VStack(alignment: .leading, spacing: 3) {
@@ -1049,64 +1144,214 @@ struct MenuBarOrganizerView: View {
                     Text("确认应用已经显示在菜单栏，然后点上方「重新扫描」。")
                         .font(.system(size: 10)).foregroundColor(model.muted)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
+            } else if filteredApps.isEmpty {
+                Text("没有匹配的应用，试试更短的关键词。")
+                    .font(.system(size: 11)).foregroundColor(model.muted).padding(.vertical, 8)
             } else {
-                ScrollView(.vertical, showsIndicators: true) {
-                    VStack(spacing: 2) {
-                        ForEach(model.menuBarOrganizerApps) { item in appRow(item) }
-                    }
-                    .padding(.trailing, 2)
+                let shown = filteredApps.filter { !model.menuBarOrganizerHiddenApps.contains($0.bundleIdentifier) && !model.menuBarOrganizerAlwaysHiddenApps.contains($0.bundleIdentifier) }
+                let hidden = filteredApps.filter { model.menuBarOrganizerHiddenApps.contains($0.bundleIdentifier) }
+                let always = filteredApps.filter { model.menuBarOrganizerAlwaysHiddenApps.contains($0.bundleIdentifier) }
+                VStack(alignment: .leading, spacing: 4) {
+                    if !shown.isEmpty { sectionBlock("常用区 · 展开时显示", icon: "eye", items: shown) }
+                    if !hidden.isEmpty { sectionBlock("隐藏区 · 收起时隐藏", icon: "eye.slash", items: hidden) }
+                    if !always.isEmpty { sectionBlock("始终隐藏区 · 展开也隐藏", icon: "lock", items: always) }
                 }
-                .frame(height: listHeight)
             }
             if outsideVisibleCount > 0 {
                 noteRow(icon: "exclamationmark.triangle", text: "有 \(outsideVisibleCount) 个显示中的应用不在「应用程序」文件夹，macOS 收起时可能仍会隐藏它们。")
             } else {
-                noteRow(icon: "info.circle", text: "按应用整体隐藏；系统时钟 / Wi‑Fi / 控制中心保持显示。")
+                noteRow(icon: "info.circle", text: "把应用拖到目标分区，或点分区标签切换；系统时钟 / Wi‑Fi / 控制中心保持显示。")
             }
         }
         .caiyuCard(model, radius: 14, padding: 10, shadow: false)
     }
 
+    private func legend(_ title: String, count: Int, color: Color) -> some View {
+        HStack(spacing: 3) {
+            Circle().fill(color).frame(width: 5, height: 5)
+            Text("\(title) \(max(0, count))").font(.system(size: 9.5, weight: .medium)).foregroundColor(model.muted).monospacedDigit()
+        }
+    }
+
+    private func sectionBlock(_ title: String, icon: String, items: [MenuBarAppItem]) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 4) {
+                Image(systemName: icon).font(.system(size: 8.5, weight: .semibold)).foregroundColor(model.muted)
+                Text(title).font(.system(size: 9.5, weight: .semibold)).foregroundColor(model.muted)
+                Spacer(minLength: 0)
+                Text("\(items.count)").font(.system(size: 9)).foregroundColor(model.muted).monospacedDigit()
+            }
+            .padding(.horizontal, 4).padding(.top, 2)
+            ForEach(items) { item in appRow(item) }
+        }
+    }
+
     private func appRow(_ item: MenuBarAppItem) -> some View {
-        HStack(spacing: 8) {
+        let hidden = model.menuBarOrganizerHiddenApps.contains(item.bundleIdentifier)
+        let always = model.menuBarOrganizerAlwaysHiddenApps.contains(item.bundleIdentifier)
+        let pinned = model.menuBarPinnedSlots.contains(item.bundleIdentifier)
+        return HStack(spacing: 6) {
+            Image(systemName: "line.3.horizontal").font(.system(size: 9, weight: .semibold)).foregroundColor(model.muted.opacity(0.65))
             MenuBarAppIcon(model: model, item: item)
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 4) {
                     Text(item.name).font(.system(size: 11.5, weight: .medium)).lineLimit(1)
                     if !item.isPresent {
-                        Text("未显示")
-                            .font(.system(size: 8.5, weight: .medium)).foregroundColor(model.muted)
+                        Text("未显示").font(.system(size: 8.5, weight: .medium)).foregroundColor(model.muted)
                             .padding(.horizontal, 4).padding(.vertical, 1)
                             .background(model.muted.opacity(0.12), in: Capsule())
                     }
                 }
-                Text(itemSubtitle(item))
-                    .font(.system(size: 9.5))
-                    .foregroundColor(item.outsideApplications ? model.pondWarmInk : model.muted)
-                    .lineLimit(1)
+                Text(itemSubtitle(item)).font(.system(size: 9.5))
+                    .foregroundColor(item.outsideApplications ? model.pondWarmInk : model.muted).lineLimit(1)
             }
-            Spacer(minLength: 4)
+            Spacer(minLength: 2)
             if item.isUnreadable {
                 Text("保持显示").font(.system(size: 9.5, weight: .medium)).foregroundColor(model.muted)
             } else {
-                CaiyuSwitch(model: model, label: "收起\(item.name)",
-                            isOn: Binding(get: { model.menuBarOrganizerHiddenApps.contains(item.bundleIdentifier) },
-                                          set: { model.setMenuBarOrganizerHiddenApp(item.bundleIdentifier, hidden: $0) }))
+                Button {
+                    model.toggleMenuBarPin(item.bundleIdentifier)
+                } label: {
+                    Image(systemName: pinned ? "pin.fill" : "pin").font(.system(size: 9.5, weight: .semibold))
+                        .foregroundColor(pinned ? model.mint : model.muted.opacity(0.75))
+                        .frame(width: 20, height: 20)
+                }
+                .buttonStyle(.plain).help(pinned ? "取消单项热键固定" : "固定到单项热键槽位")
+                Button {
+                    model.openMenuBarMenuItem?(item.bundleIdentifier)
+                } label: {
+                    Image(systemName: "arrow.up.forward.app").font(.system(size: 9.5, weight: .semibold))
+                        .foregroundColor(model.muted)
+                        .frame(width: 20, height: 20)
+                }
+                .buttonStyle(.plain).help("打开这个菜单栏图标；收起时会先展开")
+                Menu {
+                    Button("展开时显示") { model.setMenuBarSection(item.bundleIdentifier, hidden: false, always: false) }
+                    Button("收起时隐藏") { model.setMenuBarSection(item.bundleIdentifier, hidden: true, always: false) }
+                    Button("始终隐藏") { model.setMenuBarSection(item.bundleIdentifier, hidden: true, always: true) }
+                } label: {
+                    Text(always ? "始终隐藏" : hidden ? "收起" : "显示")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundColor(always ? model.coral : hidden ? model.apricot : model.mint)
+                        .padding(.horizontal, 5).padding(.vertical, 2)
+                        .background((always ? model.coral : hidden ? model.apricot : model.mint).opacity(0.12), in: Capsule())
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .frame(maxWidth: 54)
             }
         }
         .padding(.horizontal, 6)
         .frame(height: 29)
         .background(model.muted.opacity(item.isPresent ? 0.055 : 0.03),
                     in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .opacity(draggingID == item.bundleIdentifier ? 0.55 : 1)
+        .onDrag {
+            draggingID = item.bundleIdentifier
+            return NSItemProvider(object: item.bundleIdentifier as NSString)
+        }
+        .onDrop(of: [UTType.text], delegate: MenuBarReorderDrop(target: item.bundleIdentifier, dragging: $draggingID, model: model))
     }
 
     private func itemSubtitle(_ item: MenuBarAppItem) -> String {
         if item.isUnreadable { return "无法读取位置 · 保持显示" }
         if item.outsideApplications { return "位于 Applications 外 · 系统可能仍会隐藏" }
-        if item.isPresent { return "\(max(item.itemCount, 1)) 个图标" }
-        return "当前未显示 · 仍在隐藏名单"
+        if item.isPresent { return "\(max(item.itemCount, 1)) 个图标 · \(item.bundleIdentifier)" }
+        return "当前未显示 · 仍在隐藏/始终隐藏名单"
+    }
+
+    // MARK: 单项热键槽位
+
+    private var pinnedCard: some View {
+        let actions: [HotKeyAction] = [.menuBarPin1, .menuBarPin2, .menuBarPin3]
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Label("单项热键", systemImage: "pin").font(.system(size: 12, weight: .semibold))
+                Spacer(minLength: 2)
+                Text(model.menuBarPinnedSummary).font(.system(size: 9.5, weight: .medium)).foregroundColor(model.muted)
+            }
+            ForEach(Array(actions.enumerated()), id: \.offset) { index, action in
+                HStack(spacing: 6) {
+                    Text("槽 \(index + 1)").font(.system(size: 9.5, weight: .semibold)).foregroundColor(model.muted).frame(width: 28, alignment: .leading)
+                    if let bundle = model.menuBarPinnedSlots.indices.contains(index) ? model.menuBarPinnedSlots[index] : nil {
+                        Text(model.menuBarOrganizerApps.first { $0.bundleIdentifier == bundle }?.name ?? bundle)
+                            .font(.system(size: 10.5, weight: .medium)).lineLimit(1)
+                        Spacer(minLength: 2)
+                        Text(HotKeyStore.shortcut(for: action)?.display ?? "未设快捷键").font(.system(size: 9.5, weight: .semibold, design: .rounded)).foregroundColor(model.mint)
+                        Button {
+                            model.clearMenuBarPinSlot(index)
+                        } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 10)).foregroundColor(model.muted) }
+                        .buttonStyle(.plain)
+                    } else {
+                        Text("点应用行的图钉固定到这里").font(.system(size: 10)).foregroundColor(model.muted)
+                        Spacer(minLength: 2)
+                        Text(HotKeyStore.shortcut(for: action)?.display ?? "—").font(.system(size: 9.5)).foregroundColor(model.muted.opacity(0.7))
+                    }
+                }
+                .frame(height: 22)
+            }
+            Text("在「设置 → 快捷面板与快捷键」录制槽位热键；按热键会展开隐藏区并打开对应菜单栏图标。")
+                .font(.system(size: 9.5)).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
+        }
+        .caiyuCard(model, radius: 14, padding: 9, shadow: false)
+    }
+
+    // MARK: 布局预设与电池触发
+
+    private var presetCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Label("场景预设", systemImage: "square.stack.3d.up").font(.system(size: 12, weight: .semibold))
+                Spacer(minLength: 2)
+                Text("\(model.menuBarPresets.count) / 8").font(.system(size: 9.5)).foregroundColor(model.muted).monospacedDigit()
+            }
+            HStack(spacing: 5) {
+                TextField("预设名称，例如 专注 / 演示", text: $presetName)
+                    .textFieldStyle(.plain).font(.system(size: 10.5))
+                    .padding(.horizontal, 7).padding(.vertical, 5)
+                    .background(model.muted.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                Button("保存当前") {
+                    model.saveMenuBarPreset(name: presetName)
+                    presetName = ""
+                }
+                .buttonStyle(PondActionStyle(model: model))
+                .disabled(presetName.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            if model.menuBarPresets.isEmpty {
+                Text("保存当前隐藏 / 始终隐藏组合，之后可一键切换。")
+                    .font(.system(size: 10)).foregroundColor(model.muted)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        ForEach(model.menuBarPresets) { preset in
+                            HStack(spacing: 3) {
+                                Button(preset.name) { model.applyMenuBarPreset(preset.name) }
+                                    .buttonStyle(.plain).font(.system(size: 10.5, weight: .medium)).foregroundColor(model.mint)
+                                Button { model.deleteMenuBarPreset(preset.name) } label: {
+                                    Image(systemName: "xmark").font(.system(size: 7.5, weight: .bold)).foregroundColor(model.muted)
+                                }.buttonStyle(.plain)
+                            }
+                            .padding(.horizontal, 7).padding(.vertical, 4)
+                            .background(model.mint.opacity(0.10), in: Capsule())
+                        }
+                    }
+                }
+            }
+            Divider().opacity(0.4)
+            HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("电池供电时自动应用预设").font(.system(size: 11.5, weight: .medium))
+                    Text("插电后恢复原布局；需已有保存的预设").font(.system(size: 9.5)).foregroundColor(model.muted)
+                }
+                Spacer(minLength: 3)
+                Picker("电池供电时自动应用预设", selection: Binding(get: { model.menuBarBatteryPresetName }, set: { model.menuBarBatteryPresetName = $0 })) {
+                    Text("关闭").tag("")
+                    ForEach(model.menuBarPresets) { preset in Text(preset.name).tag(preset.name) }
+                }
+                .labelsHidden().pickerStyle(.menu).frame(maxWidth: 100)
+            }
+        }
+        .caiyuCard(model, radius: 14, padding: 9, shadow: false)
     }
 
     private var legacyCard: some View {
@@ -1126,7 +1371,36 @@ struct MenuBarOrganizerView: View {
         .caiyuCard(model, radius: 14, padding: 11, shadow: false)
     }
 
-    // MARK: 行为设置
+    // MARK: 菜鱼自身槽位与行为设置
+
+    private var placementCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("菜单栏显示实时网速").font(.system(size: 12, weight: .semibold))
+                    Text("竖排两行保持很小的区域，固定宽度减少抖动").font(.system(size: 10)).foregroundColor(model.muted)
+                }
+                Spacer(minLength: 4)
+                CaiyuSwitch(model: model, label: "菜单栏显示实时网速", isOn: $model.menuBarNetwork)
+            }
+            if model.menuBarNetwork {
+                CaiyuSegmented(model: model, options: [("两行网速", 0), ("合并 CPU", 1)],
+                               selection: $model.menuBarNetworkStyle, compact: true, labelSize: 10)
+                Text(model.menuBarNetworkStyle == 0 ? "40pt 两行：↓ 下载 / ↑ 上传，去掉 /s 后缀" : "56pt 紧凑三行：网速 + 当前 CPU 占用，仍不换行不遮挡")
+                    .font(.system(size: 9.5)).foregroundColor(model.muted)
+            }
+            Divider().opacity(0.45)
+            HStack {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("菜单栏拥挤预警").font(.system(size: 12, weight: .semibold))
+                    Text("图标过多可能被系统静默挤出屏幕").font(.system(size: 10)).foregroundColor(model.muted)
+                }
+                Spacer(minLength: 4)
+                CaiyuSwitch(model: model, label: "菜单栏拥挤预警", isOn: $model.menuBarCrowdingWarn)
+            }
+        }
+        .caiyuCard(model, radius: 14, padding: 10, shadow: false)
+    }
 
     private var behaviorCard: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -1162,6 +1436,26 @@ struct MenuBarOrganizerView: View {
             Text(text).font(.system(size: 9.5)).fixedSize(horizontal: false, vertical: true)
         }
         .foregroundColor(model.muted)
+    }
+}
+
+private struct MenuBarReorderDrop: DropDelegate {
+    let target: String
+    @Binding var dragging: String?
+    let model: Monitor
+
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+
+    func performDrop(info: DropInfo) -> Bool {
+        guard let source = dragging, source != target else { dragging = nil; return false }
+        var ids = model.menuBarOrderedApps.map(\.bundleIdentifier)
+        guard let from = ids.firstIndex(of: source), let to = ids.firstIndex(of: target) else { dragging = nil; return false }
+        ids.remove(at: from)
+        let insert = min(to, ids.count)
+        ids.insert(source, at: insert)
+        model.menuBarOrganizerOrder = ids
+        dragging = nil
+        return true
     }
 }
 

@@ -28,6 +28,7 @@ enum OverviewLayoutMode: String, CaseIterable {
 }
 
 private enum OverviewPreferenceKey {
+    static let spaceOnly = "overview.spaceOnly"
     static let sort = "caiyu.overview.sort"
     static let sidebar = "caiyu.overview.sidebar"
     static let metric = "caiyu.overview.metric"
@@ -69,7 +70,12 @@ final class CommandCenterModel: ObservableObject {
     }
     @Published var filterApp: String?
     @Published var frontAppOnly = false
+    @Published var currentSpaceOnly = false {
+        didSet { defaults?.set(currentSpaceOnly, forKey: OverviewPreferenceKey.spaceOnly); cursor = 0 }
+    }
     @Published private(set) var frontAppName: String?
+    @Published private(set) var workspaces: [SavedWindowLayout] = []
+    @Published private(set) var thumbRevision = 0
 
     let preview: Bool
     private let driver: WindowDriver
@@ -96,6 +102,11 @@ final class CommandCenterModel: ObservableObject {
             if let raw = defaults.string(forKey: OverviewPreferenceKey.sidebar), let value = SidebarTab(rawValue: raw) { sidebar = value }
             if let raw = defaults.string(forKey: OverviewPreferenceKey.metric), let value = SidebarMetric(rawValue: raw) { metric = value }
             if let raw = defaults.string(forKey: OverviewPreferenceKey.layout), let value = OverviewLayoutMode(rawValue: raw) { layoutMode = value }
+            currentSpaceOnly = defaults.bool(forKey: OverviewPreferenceKey.spaceOnly)
+            if let data = defaults.data(forKey: "caiyu.workspace.list"),
+               let decoded = try? JSONDecoder().decode([SavedWindowLayout].self, from: data) {
+                workspaces = decoded
+            }
         }
     }
 
@@ -119,6 +130,7 @@ final class CommandCenterModel: ObservableObject {
         }
         refreshProcesses()
         clampCursor()
+        thumbRevision &+= 1
     }
 
     /// 定时刷新只更新资源与窗口列表，不重置搜索、排序或当前选择。
@@ -141,6 +153,7 @@ final class CommandCenterModel: ObservableObject {
             windows = []
         }
         clampCursor()
+        thumbRevision &+= 1
     }
 
     func clear() {
@@ -170,6 +183,9 @@ final class CommandCenterModel: ObservableObject {
         }
         if frontAppOnly, let frontAppName {
             list = list.filter { $0.appName.localizedCaseInsensitiveCompare(frontAppName) == .orderedSame }
+        }
+        if currentSpaceOnly, !preview {
+            list = list.filter { WindowSpaceProbe.isOnscreen($0) }
         }
         switch sort {
         case .recent:
@@ -271,6 +287,76 @@ final class CommandCenterModel: ObservableObject {
     }
 
     // MARK: 选择与动作
+
+    func toggleCurrentSpaceOnly() {
+        currentSpaceOnly.toggle()
+        clampCursor()
+        actionMessage = currentSpaceOnly ? "只显示当前桌面与全屏空间的可见窗口（Space 切回）。" : "已显示所有桌面空间的窗口。"
+    }
+
+    @discardableResult
+    func activateIndex(_ index: Int) -> Bool {
+        let items = filteredWindows
+        guard index >= 0, index < items.count else { return false }
+        cursor = index
+        return activate(items[index])
+    }
+
+    // MARK: 窗口布局工作区
+
+    private func persistWorkspaces() {
+        if let data = try? JSONEncoder().encode(workspaces) {
+            defaults?.set(data, forKey: "caiyu.workspace.list")
+        }
+    }
+
+    func saveWorkspace() {
+        let items = windows.filter { !$0.minimized }
+        guard !items.isEmpty else { actionMessage = "没有可保存的窗口布局。"; return }
+        let workspace = SavedWindowLayout(name: "布局 \(workspaces.count + 1)", windows: items.map {
+            SavedWindowEntry(app: $0.appName, x: $0.frame.origin.x, y: $0.frame.origin.y,
+                            width: $0.frame.width, height: $0.frame.height, minimized: $0.minimized)
+        })
+        workspaces.append(workspace)
+        persistWorkspaces()
+        actionMessage = "已保存「\(workspace.name)」：\(items.count) 个窗口、应用与位置尺寸。"
+    }
+
+    func applyWorkspace(_ workspace: SavedWindowLayout) {
+        guard trusted || preview else { actionMessage = "需要辅助功能权限才能恢复布局。"; return }
+        var used = Set<Int>()
+        var applied = 0
+        for target in workspace.windows {
+            guard let index = windows.indices.first(where: { i in
+                !used.contains(i) && windows[i].appName.localizedCaseInsensitiveCompare(target.app) == .orderedSame
+            }) else { continue }
+            used.insert(index)
+            let old = windows[index]
+            if preview {
+                applied += 1
+                continue
+            }
+            if old.minimized {
+                _ = driver.setMinimized(false, of: old.element, pid: old.pid)
+            }
+            guard driver.setFrame(target.frame, of: old.element, pid: old.pid) else { continue }
+            applied += 1
+            var updated = WindowSnapshot(element: old.element, pid: old.pid, appName: old.appName, title: old.title,
+                                         frame: target.frame, minimized: target.minimized, frontmostApp: old.frontmostApp, order: old.order)
+            if target.minimized, driver.setMinimized(true, of: old.element, pid: old.pid) { updated = WindowSnapshot(element: old.element, pid: old.pid, appName: old.appName, title: old.title, frame: target.frame, minimized: true, frontmostApp: old.frontmostApp, order: old.order) }
+            windows[index] = updated
+        }
+        actionMessage = applied == workspace.windows.count
+            ? "已恢复「\(workspace.name)」的 \(applied) 个窗口。"
+            : "已恢复「\(workspace.name)」\(applied) / \(workspace.windows.count) 个窗口；其余应用已关闭或不接受调整。"
+        if !preview { refreshWindows() }
+    }
+
+    func deleteWorkspace(_ id: UUID) {
+        workspaces.removeAll { $0.id == id }
+        persistWorkspaces()
+        actionMessage = "已删除该窗口布局。"
+    }
 
     func move(_ dx: Int, _ dy: Int) {
         let count = filteredWindows.count
@@ -403,6 +489,76 @@ final class CommandCenterModel: ObservableObject {
     }
 }
 
+// MARK: - 窗口空间与缩略图
+
+struct CGWindowHint {
+    let id: CGWindowID
+    let pid: pid_t
+    let bounds: CGRect
+    let name: String
+}
+
+enum WindowSpaceProbe {
+    static func onscreen() -> [CGWindowHint] {
+        guard let raw = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
+        return raw.compactMap { item in
+            guard let pid = item[kCGWindowOwnerPID as String] as? pid_t,
+                  let id = item[kCGWindowNumber as String] as? CGWindowID,
+                  let layer = item[kCGWindowLayer as String] as? Int, layer == 0,
+                  let alpha = item[kCGWindowAlpha as String] as? Double, alpha > 0.05,
+                  let dict = item[kCGWindowBounds as String] as? [String: Any],
+                  let x = dict["X"] as? CGFloat, let y = dict["Y"] as? CGFloat,
+                  let w = dict["Width"] as? CGFloat, let h = dict["Height"] as? CGFloat,
+                  w > 40, h > 30 else { return nil }
+            return CGWindowHint(id: id, pid: pid, bounds: CGRect(x: x, y: y, width: w, height: h),
+                                name: (item[kCGWindowName as String] as? String) ?? "")
+        }
+    }
+
+    static func matches(_ window: WindowSnapshot, in hints: [CGWindowHint]) -> [CGWindowHint] {
+        let pool = hints.filter { $0.pid == window.pid && abs($0.bounds.minX - window.frame.minX) <= 10 && abs($0.bounds.minY - window.frame.minY) <= 10 && abs($0.bounds.width - window.frame.width) <= 12 && abs($0.bounds.height - window.frame.height) <= 12 }
+        let titled = pool.filter { !$0.name.isEmpty && (window.title.contains($0.name) || $0.name.contains(window.title.prefix(12))) }
+        return titled.isEmpty ? pool : titled
+    }
+
+    static func isOnscreen(_ window: WindowSnapshot) -> Bool {
+        if window.minimized { return true }
+        return !matches(window, in: onscreen()).isEmpty
+    }
+}
+
+final class WindowThumbnailCache {
+    static let shared = WindowThumbnailCache()
+    private var cache: [String: NSImage] = [:]
+    private var lastHints: [CGWindowHint] = []
+    private var lastHintTime = Date.distantPast
+
+    private func key(_ window: WindowSnapshot) -> String {
+        "\(window.pid)-\(Int(window.frame.origin.x))-\(Int(window.frame.origin.y))-\(Int(window.frame.width))-\(Int(window.frame.height))-\(window.title.prefix(24))"
+    }
+
+    func image(for window: WindowSnapshot) -> NSImage? {
+        guard !window.minimized else { return nil }
+        let key = key(window)
+        if let cached = cache[key] { return cached }
+        if Date().timeIntervalSince(lastHintTime) > 1.2 {
+            lastHints = WindowSpaceProbe.onscreen()
+            lastHintTime = Date()
+        }
+        guard let hint = WindowSpaceProbe.matches(window, in: lastHints).first else {
+            return nil
+        }
+        guard let cg = CGWindowListCreateImage(.null, .optionIncludingWindow, hint.id, [.boundsIgnoreFraming, .bestResolution]),
+              cg.width > 8, cg.height > 8 else {
+            return nil
+        }
+        let image = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+        if cache.count > 60 { cache.removeAll() }
+        cache[key] = image
+        return image
+    }
+}
+
 // MARK: - 全屏面板
 
 final class CommandCenterPanel: NSPanel {
@@ -443,8 +599,13 @@ final class CommandCenterController: NSObject, NSWindowDelegate {
 
     func show() {
         guard let monitor else { didPreviewOpen = true; return }
+        let ownPID = ProcessInfo.processInfo.processIdentifier
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        previousPID = front == ProcessInfo.processInfo.processIdentifier ? nil : front
+        if let front, front != ownPID {
+            previousPID = front
+        } else {
+            previousPID = AppRecency.shared.snapshot().first { $0 != ownPID && NSRunningApplication(processIdentifier: $0)?.isTerminated == false }
+        }
         model.clear()
         model.refresh()
         monitor.overviewVisible = true
@@ -485,6 +646,7 @@ final class CommandCenterController: NSObject, NSWindowDelegate {
         panel.delegate = self
         let root = CommandCenterView(model: model, monitor: monitor,
                                      onClose: { [weak self] in self?.close(refocus: true) },
+                                     onActivated: { [weak self] in self?.close(refocus: false) },
                                      onOpenSettings: { [weak self] in self?.openAccessibilitySettings() })
         panel.contentView = NSHostingView(rootView: root)
         self.panel = panel
@@ -562,6 +724,13 @@ final class CommandCenterController: NSObject, NSWindowDelegate {
         case kVK_Tab:
             model.sidebar = model.sidebar == .apps ? .processes : .apps
             return true
+        case kVK_Space:
+            if model.query.isEmpty {
+                model.toggleCurrentSpaceOnly()
+                return true
+            }
+            model.query.append(" ")
+            return true
         case kVK_Delete:
             if !model.query.isEmpty { model.query.removeLast() }
             return true
@@ -569,6 +738,14 @@ final class CommandCenterController: NSObject, NSWindowDelegate {
             break
         }
         if event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+           model.query.isEmpty,
+           let characters = event.characters, characters.count == 1,
+           let digit = Int(characters), (1...9).contains(digit) {
+            if model.activateIndex(digit - 1) { close(refocus: false) }
+            return true
+        }
+        if event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+           model.query.isEmpty,
            let characters = event.characters, characters.count == 1, characters == "m" || characters == "M" {
             model.toggleMinimizeCursor()
             return true
@@ -694,6 +871,7 @@ struct CommandCenterView: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     var fixedDate: Date? = nil
     var onClose: () -> Void = {}
+    var onActivated: () -> Void = {}
     var onOpenSettings: () -> Void = {}
 
     var body: some View {
@@ -757,7 +935,7 @@ struct CommandCenterView: View {
                             .padding(.horizontal, 6).padding(.vertical, 2)
                             .background((model.preview ? monitor.apricot : monitor.mint).opacity(0.14), in: Capsule())
                     }
-                    Text("所有窗口与实时资源，一处看清；点击卡片或按 ↩ 跳转，右键可贴靠或关闭")
+                    Text("全景 3.0 · 缩略预览 + 当前桌面过滤 + 键盘流 + 工作区；点击卡片或按 ↩ 跳转，数字键 1–9 直达")
                         .font(.system(size: 11.5)).foregroundColor(monitor.muted)
                 }
             }
@@ -854,7 +1032,7 @@ struct CommandCenterView: View {
     private func windowSection(columns: Int) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             windowToolbar
-            if model.filterApp != nil || model.frontAppOnly {
+            if model.filterApp != nil || model.frontAppOnly || model.currentSpaceOnly {
                 activeFilterBar
             }
             if !model.trusted {
@@ -881,10 +1059,14 @@ struct CommandCenterView: View {
             if model.frontAppOnly {
                 Text("仅当前应用 \(model.frontAppName ?? "")").font(.system(size: 11, weight: .semibold)).foregroundColor(monitor.mint).lineLimit(1)
             }
+            if model.currentSpaceOnly {
+                Text("仅当前桌面").font(.system(size: 11, weight: .semibold)).foregroundColor(monitor.mint).lineLimit(1)
+            }
             Spacer(minLength: 4)
             Button("清除筛选") {
                 model.filterApp = nil
                 model.frontAppOnly = false
+                model.currentSpaceOnly = false
                 model.cursor = 0
             }
             .buttonStyle(.plain).font(.system(size: 10.5, weight: .medium)).foregroundColor(monitor.muted)
@@ -931,6 +1113,22 @@ struct CommandCenterView: View {
             .help("只看当前前台应用的窗口（⌘A）；再按一次取消")
             .accessibilityLabel("只看当前应用的窗口")
             Button {
+                model.toggleCurrentSpaceOnly()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: model.currentSpaceOnly ? "square.stack.3d.down.right.fill" : "square.stack.3d.down.right").font(.system(size: 10.5, weight: .semibold))
+                    Text("当前桌面").font(.system(size: 10.5, weight: .semibold)).lineLimit(1)
+                }
+                .foregroundColor(model.currentSpaceOnly ? (monitor.light ? Color.white : Color(hex: 0x0E2C34)) : monitor.muted)
+                .frame(width: 78, height: 32)
+                .background(model.currentSpaceOnly ? monitor.mint : monitor.surface.opacity(0.64), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(model.currentSpaceOnly ? monitor.mint.opacity(0.6) : monitor.hairline, lineWidth: 1))
+            }
+            .buttonStyle(CaiyuPressStyle(scale: 0.96))
+            .help("只显示当前桌面与全屏空间的可见窗口（Space）；再按一次显示所有桌面")
+            .accessibilityLabel("只显示当前桌面的窗口")
+            workspaceMenu
+            Button {
                 model.layoutMode = model.layoutMode == .grid ? .list : .grid
                 hoverIndex = nil
             } label: {
@@ -955,6 +1153,37 @@ struct CommandCenterView: View {
             .help("重新读取窗口与资源（⌘R）")
             .accessibilityLabel("刷新窗口与资源")
         }
+    }
+
+    private var workspaceMenu: some View {
+        Menu {
+            Button("保存当前窗口布局") { model.saveWorkspace() }
+            if model.workspaces.isEmpty {
+                Text("还没有保存的布局")
+            } else {
+                Divider()
+                ForEach(model.workspaces) { workspace in
+                    Button("\(workspace.name) · \(workspace.windows.count) 个窗口") { model.applyWorkspace(workspace) }
+                }
+                Divider()
+                Menu("删除布局") {
+                    ForEach(model.workspaces) { workspace in
+                        Button(workspace.name, role: .destructive) { model.deleteWorkspace(workspace.id) }
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: "square.stack.3d.up")
+                .font(.system(size: 12, weight: .semibold)).foregroundColor(model.workspaces.isEmpty ? monitor.muted : monitor.mint)
+                .frame(width: 32, height: 32)
+                .background(monitor.surface.opacity(0.64), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(model.workspaces.isEmpty ? monitor.hairline : monitor.mint.opacity(0.4), lineWidth: 1))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("窗口布局工作区：保存或恢复当前各应用窗口的位置与尺寸")
+        .accessibilityLabel("窗口布局工作区")
     }
 
     private func windowGrid(columns: Int) -> some View {
@@ -1024,10 +1253,11 @@ struct CommandCenterView: View {
         return HStack(spacing: 6) {
             Button {
                 model.cursor = index
-                if model.activate(window) { onClose() }
+                if model.activate(window) { onActivated() }
             } label: {
                 HStack(spacing: 8) {
                     AppGlyph(name: window.appName, pid: window.pid, size: 26, useRealIcon: !model.preview)
+                    WindowThumbView(window: window, monitor: monitor, revision: model.thumbRevision, index: index, compact: true)
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 5) {
                             Text(window.appName).font(.system(size: 11.5, weight: .semibold)).foregroundColor(tint).lineLimit(1)
@@ -1082,7 +1312,7 @@ struct CommandCenterView: View {
 
             Button {
                 model.cursor = index
-                if model.activate(window) { onClose() }
+                if model.activate(window) { onActivated() }
             } label: {
                 HStack(spacing: 3) {
                     Text("跳转").font(.system(size: 10, weight: .semibold))
@@ -1116,7 +1346,7 @@ struct CommandCenterView: View {
     @ViewBuilder private func windowContextMenu(_ window: WindowSnapshot, index: Int) -> some View {
         Button {
             model.cursor = index
-            if model.activate(window) { onClose() }
+            if model.activate(window) { onActivated() }
         } label: {
             Label("跳转到窗口", systemImage: "arrow.up.forward")
         }
@@ -1154,7 +1384,7 @@ struct CommandCenterView: View {
         return VStack(alignment: .leading, spacing: 8) {
             Button {
                 model.cursor = index
-                if model.activate(window) { onClose() }
+                if model.activate(window) { onActivated() }
             } label: {
                 VStack(alignment: .leading, spacing: 7) {
                     HStack(alignment: .top, spacing: 8) {
@@ -1170,6 +1400,7 @@ struct CommandCenterView: View {
                             if window.minimized { cardTag("已收起", color: monitor.apricot) }
                         }
                     }
+                    WindowThumbView(window: window, monitor: monitor, revision: model.thumbRevision, index: index)
                     Text(window.title)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundColor(monitor.ink)
@@ -1215,7 +1446,7 @@ struct CommandCenterView: View {
 
                 Button {
                     model.cursor = index
-                    if model.activate(window) { onClose() }
+                    if model.activate(window) { onActivated() }
                 } label: {
                     HStack(spacing: 3) {
                         Text("跳转").font(.system(size: 10, weight: .semibold))
@@ -1476,7 +1707,7 @@ struct CommandCenterView: View {
 
     private var footer: some View {
         HStack(spacing: 10) {
-            Text("←↑↓→ 选择 · ↩ 跳转 · ⌘W 关闭 · M 收起 · ⌘←→↑↓ 贴靠 · ⌘A 当前应用 · 右键更多 · Tab 排行 · Esc 关闭")
+            Text("←↑↓→ 选择 · ↩/1–9 跳转 · ⌘W 关闭 · M 收起 · ⌘←→↑↓ 贴靠 · ⌘A 当前应用 · Space 当前桌面 · 右键更多 · Tab 排行 · Esc 关闭")
                 .font(.system(size: 10.5)).foregroundColor(monitor.muted).lineLimit(1).minimumScaleFactor(0.72)
             Spacer(minLength: 6)
             if !model.actionMessage.isEmpty {
@@ -1493,6 +1724,59 @@ struct CommandCenterView: View {
 }
 
 // MARK: - 自检
+
+private struct WindowThumbView: View {
+    let window: WindowSnapshot
+    let monitor: Monitor
+    let revision: Int
+    let index: Int
+    var compact = false
+    @State private var image: NSImage?
+
+    var body: some View {
+        let tint = OverviewPalette.tint(for: window.appName)
+        ZStack(alignment: .topLeading) {
+            if let image {
+                Image(nsImage: image)
+                    .resizable().scaledToFill()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+                RoundedRectangle(cornerRadius: compact ? 6 : 9, style: .continuous)
+                    .stroke(tint.opacity(0.35), lineWidth: 1)
+            } else {
+                RoundedRectangle(cornerRadius: compact ? 6 : 9, style: .continuous)
+                    .fill(LinearGradient(colors: [tint.opacity(monitor.light ? 0.18 : 0.24), monitor.surface.opacity(0.55)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                VStack(spacing: 3) {
+                    Image(systemName: window.minimized ? "minus.rectangle" : OverviewPalette.symbol(for: window.appName))
+                        .font(.system(size: compact ? 13 : 22, weight: .semibold))
+                        .foregroundColor(tint.opacity(0.8))
+                    if !compact {
+                        Text(window.minimized ? "已收起" : "实时预览")
+                            .font(.system(size: 8.5, weight: .medium)).foregroundColor(monitor.muted)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                RoundedRectangle(cornerRadius: compact ? 6 : 9, style: .continuous)
+                    .stroke(monitor.hairline, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+            }
+            if index < 9 && !compact {
+                Text("\(index + 1)")
+                    .font(.system(size: 9, weight: .bold, design: .rounded))
+                    .foregroundColor(monitor.light ? .white : Color(hex: 0x0E2C34))
+                    .frame(width: 17, height: 17)
+                    .background(monitor.mint, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .padding(5)
+            }
+        }
+        .frame(width: compact ? 64 : nil, height: compact ? 38 : 86)
+        .frame(maxWidth: compact ? nil : .infinity)
+        .clipShape(RoundedRectangle(cornerRadius: compact ? 6 : 9, style: .continuous))
+        .task(id: revision) {
+            if window.minimized { image = nil; return }
+            image = WindowThumbnailCache.shared.image(for: window)
+        }
+    }
+}
 
 enum CommandCenterCheck {
     static func run() {

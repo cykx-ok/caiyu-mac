@@ -13,8 +13,35 @@ final class FanControl: ObservableObject {
     private var helper: Process?
     private var controlURL: URL?
     private var timer: Timer?
+    private let persists: Bool
+    /// 温控曲线读取当前 CPU 温度（°C）；由 Monitor 注入，避免重复采样。
+    var temperatureProvider: (() -> Double?)?
+    /// 是否外接电源；交直流预设据此切换。
+    var externalPowerProvider: (() -> Bool)?
+    @Published var curve: FanCurveSettings {
+        didSet {
+            guard curve != oldValue else { return }
+            if persists, let data = try? JSONEncoder().encode(curve) {
+                UserDefaults.standard.set(data, forKey: FanCurveSettings.storageKey)
+            }
+        }
+    }
+    @Published private(set) var diagnosticLog: [FanLogEntry] = []
+    private var lastCurveTick = Date.distantPast
+    private var lastCurveTarget = -1
 
     init(readHardware: Bool = true) {
+        persists = readHardware
+        if readHardware, let data = UserDefaults.standard.data(forKey: FanCurveSettings.storageKey),
+           let saved = try? JSONDecoder().decode(FanCurveSettings.self, from: data) {
+            curve = saved
+        } else {
+            curve = FanCurveSettings()
+        }
+        if readHardware, let data = UserDefaults.standard.data(forKey: "caiyu.fan.log"),
+           let saved = try? JSONDecoder().decode([FanLogEntry].self, from: data) {
+            diagnosticLog = saved
+        }
         sensor = readHardware ? FanSMC() : nil
         guard readHardware else { return }
         refresh()
@@ -58,6 +85,88 @@ final class FanControl: ObservableObject {
             busy = false
             message = "手动调速中 · 目标 \(manual.target) RPM。可继续调节，或点「恢复自动」。"
         }
+        evaluateCurveIfNeeded()
+    }
+
+    // MARK: 0.11 温控曲线与诊断日志
+
+    func appendLog(_ text: String, target: Int? = nil) {
+        let reading = readings.first
+        diagnosticLog.insert(FanLogEntry(temperature: temperatureProvider?(), target: target ?? reading?.target,
+                                         actual: reading?.actual, message: text), at: 0)
+        if diagnosticLog.count > 60 { diagnosticLog.removeLast(diagnosticLog.count - 60) }
+        if persists, let data = try? JSONEncoder().encode(diagnosticLog) {
+            UserDefaults.standard.set(data, forKey: "caiyu.fan.log")
+        }
+    }
+
+    func clearDiagnosticLog() { diagnosticLog = [] }
+
+    func diagnosticLogData() -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        return (try? encoder.encode(diagnosticLog)) ?? Data("[]".utf8)
+    }
+
+    private func presetFraction(_ index: Int) -> Double {
+        switch index {
+        case 0: return 0.18
+        case 1: return 0.50
+        case 2: return 0.78
+        default: return 1.0
+        }
+    }
+
+    func setCurveEnabled(_ enabled: Bool) {
+        var updated = curve
+        updated.enabled = enabled
+        curve = updated
+        lastCurveTick = .distantPast
+        lastCurveTarget = -1
+        if enabled {
+            if holding || active { evaluateCurveIfNeeded(force: true) }
+            else { message = "温控曲线已开启；点「启动温控曲线」后授权一次即可自动调速。" }
+        } else {
+            message = "温控曲线已关闭。"
+            if active { restoreAuto() }
+        }
+    }
+
+    func startCurve() {
+        guard curve.enabled else { return }
+        lastCurveTick = .distantPast
+        lastCurveTarget = -1
+        evaluateCurveIfNeeded(force: true)
+    }
+
+    /// 按当前温度与交直流预设计算每分钟一次的温和目标；变化小于 60 RPM 时不重复写入。
+    func evaluateCurveIfNeeded(force: Bool = false) {
+        guard curve.enabled, let range = controlRange else { return }
+        let now = Date()
+        if !force, now.timeIntervalSince(lastCurveTick) < 5 { return }
+        lastCurveTick = now
+        guard let temperature = temperatureProvider?(), temperature.isFinite, temperature > 20, temperature < 120 else { return }
+        let external = externalPowerProvider?() ?? true
+        let fraction: Double
+        if curve.linkToPower {
+            fraction = presetFraction(external ? curve.acPreset : curve.dcPreset)
+        } else {
+            fraction = curve.fraction(at: temperature)
+        }
+        let span = Double(range.upperBound - range.lowerBound)
+        let target = Int((Double(range.lowerBound) + span * fraction).rounded())
+        let clamped = min(range.upperBound, max(range.lowerBound, target))
+        if holding {
+            guard force || lastCurveTarget < 0 || abs(clamped - lastCurveTarget) >= 60 else { return }
+            lastCurveTarget = clamped
+            appendLog("温控曲线：\(String(format: "%.1f", temperature))°C → \(clamped) RPM", target: clamped)
+            setTarget(clamped)
+        } else if force && !busy {
+            lastCurveTarget = clamped
+            appendLog("温控曲线启动：\(String(format: "%.1f", temperature))°C → \(clamped) RPM", target: clamped)
+            setTarget(clamped)
+        }
     }
 
     func observe(_ visible: Bool) {
@@ -87,12 +196,14 @@ final class FanControl: ObservableObject {
         if holding, let controlURL {
             write(String(rpm), to: controlURL)
             message = "手动调速中 · 目标 \(rpm) RPM。可继续调节，或点「恢复自动」。"
+            if !curve.enabled || lastCurveTarget != rpm { appendLog("更新目标 \(rpm) RPM", target: rpm) }
             return
         }
         guard let url = makeControlFile(initial: String(rpm)) else { message = "无法创建调速控制文件。"; return }
         controlURL = url
         busy = true
         message = "等待管理员授权…授权后持续生效，直到恢复自动或退出应用。"
+        appendLog("请求手动调速 \(rpm) RPM", target: rpm)
         startHelper(arguments: ["hold", String(getpid()), url.path]) { [weak self] result in
             self?.complete(result)
         }
@@ -166,6 +277,7 @@ final class FanControl: ObservableObject {
     }
 
     private func complete(_ result: String) {
+        appendLog("助手结束：\(result.isEmpty ? "已取消" : result)")
         if let controlURL { try? FileManager.default.removeItem(at: controlURL) }
         controlURL = nil
         helper = nil
@@ -237,6 +349,7 @@ struct FanView: View {
                         Text("此机型的风扇未提供可写的转速区间，只能查看读数。")
                             .font(.system(size: 11)).foregroundColor(model.muted)
                     }
+                    FanCurveCard(model: model)
                     safetyRow
                 }
                 if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.crystalidea.macsfancontrol") {

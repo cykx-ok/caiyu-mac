@@ -21,6 +21,9 @@ struct Dashboard: View {
     @Binding var page: Int
     @Binding var pondTab: Int
     @State private var search = ""
+    @State private var clipboardTab = 0
+    @State private var snippetTitle = ""
+    @State private var snippetBody = ""
     @State private var showSettings: Bool
     @Environment(\.accessibilityReduceMotion) private var reduced
 
@@ -103,6 +106,9 @@ struct Dashboard: View {
         .onReceive(model.openInsights) { page = AppPage.activity; showSettings = false }
         .onReceive(model.openClipboard) { page = AppPage.clipboard; showSettings = false }
         .onReceive(model.openLab) { page = AppPage.forLabTool(model.labTool); showSettings = false }
+        .onReceive(model.$settingsRequestToken.dropFirst()) { _ in
+            withAnimation(reduced ? nil : .easeInOut(duration: 0.18)) { showSettings = true }
+        }
         .onReceive(model.permissions.$states) { _ in model.refreshAlertAuthorization() }
     }
 
@@ -238,6 +244,8 @@ struct Dashboard: View {
             }
             }
             .caiyuCard(model, radius: 20, padding: 15)
+
+            BatteryCareCard(model: model)
 
             batteryPowerCard
 
@@ -398,7 +406,7 @@ struct Dashboard: View {
                     .background(model.mint.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 VStack(alignment: .leading, spacing: 1) {
                     Text("剪贴板历史").font(.system(size: 15, weight: .semibold, design: .rounded))
-                    Text(model.pinned.isEmpty ? "\(model.history.count) / 50 条 · 仅保留在内存" : "\(model.history.count) / 50 条 · 置顶 \(model.pinned.count) · 仅保留在内存")
+                    Text(model.pinned.isEmpty ? "\(model.history.count) / 50 条 · \(model.clipboardPersist ? "AES-GCM 加密落盘" : "仅保留在内存")" : "\(model.history.count) / 50 条 · 置顶 \(model.pinned.count) · \(model.clipboardPersist ? "加密落盘" : "仅内存")")
                         .font(.system(size: 10.5)).foregroundColor(model.muted).monospacedDigit()
                 }
                 Spacer()
@@ -416,13 +424,27 @@ struct Dashboard: View {
                     Text(model.recording ? "正在监听新复制的文本" : "已暂停，复制不会被记录").font(.system(size: 10)).foregroundColor(model.muted)
                 }
                 Spacer()
-                StatusChip(text: model.recording ? "记录中" : "已暂停", icon: model.recording ? "checkmark.circle.fill" : "pause.fill", color: model.recording ? model.mint : model.muted)
+                Button {
+                    model.clipboardPaused.toggle()
+                } label: {
+                    StatusChip(text: model.clipboardPaused ? "隐私暂停中" : "记录中",
+                               icon: model.clipboardPaused ? "pause.circle.fill" : model.recording ? "checkmark.circle.fill" : "pause.fill",
+                               color: model.clipboardPaused ? model.apricot : model.recording ? model.mint : model.muted)
+                }
+                .buttonStyle(.plain).help("临时暂停 / 恢复记录新复制的文本，不影响已有历史")
             }
             .padding(10)
             .background(model.surface.opacity(0.62), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(model.hairline, lineWidth: 1))
-            Text("内存保留最近 50 条，退出清除。未标记的敏感文本也可能被记录，复制前可暂停。")
+            Text(model.clipboardPersist
+                 ? "最近 50 条 + 置顶项使用 AES-GCM 加密落盘（密钥在钥匙串）；密码管理器 / 敏感类型 / 疑似密钥自动跳过。"
+                 : "仅保留在内存，退出清除。密码管理器 / 敏感类型 / 疑似密钥自动跳过；可随时暂停。")
                 .font(.system(size: 10)).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 2)
+            HStack(spacing: 6) {
+                CaiyuSegmented(model: model, options: [("历史", 0), ("片段", 1), ("粘贴栈 \(model.clipboardPasteStack.count)", 2)],
+                               selection: $clipboardTab, compact: true, labelSize: 10.5)
+            }
+            if clipboardTab == 0 {
             if !hasRecords {
                 VStack(spacing: 8) {
                     Fish(light: model.light, paused: !model.popoverVisible)
@@ -470,6 +492,84 @@ struct Dashboard: View {
                         ForEach(visibleHistory, id: \.self) { text in ClipboardRow(model: model, text: text, query: search, pinned: false) }
                         if visiblePinned.isEmpty && visibleHistory.isEmpty {
                             Text("没有匹配的记录").font(.system(size: 11)).foregroundColor(model.muted).padding(.top, 16)
+                        }
+                    }
+                }
+            }
+            } else if clipboardTab == 1 {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 5) {
+                        TextField("片段标题", text: $snippetTitle).textFieldStyle(.plain).font(.system(size: 11))
+                            .padding(.horizontal, 7).padding(.vertical, 5)
+                            .background(model.surface.opacity(0.8), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(model.hairline, lineWidth: 1))
+                        Button("保存片段") {
+                            model.addClipboardSnippet(title: snippetTitle, body: snippetBody)
+                            snippetTitle = ""; snippetBody = ""
+                        }.buttonStyle(PondActionStyle(model: model, prominent: true))
+                        .disabled(snippetBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                    TextField("片段正文（重复使用的回复、命令或签名）", text: $snippetBody, axis: .vertical)
+                        .textFieldStyle(.plain).font(.system(size: 11)).lineLimit(2...4)
+                        .padding(.horizontal, 7).padding(.vertical, 5)
+                        .background(model.surface.opacity(0.8), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(model.hairline, lineWidth: 1))
+                    ScrollView {
+                        LazyVStack(spacing: 5) {
+                            ForEach(model.clipboardSnippets) { snippet in
+                                HStack(spacing: 6) {
+                                    Button { model.copy(snippet.body) } label: {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(snippet.title).font(.system(size: 11.5, weight: .semibold)).lineLimit(1)
+                                            Text(snippet.body.replacingOccurrences(of: "\n", with: " ")).font(.system(size: 10)).foregroundColor(model.muted).lineLimit(1)
+                                        }.frame(maxWidth: .infinity, alignment: .leading)
+                                    }.buttonStyle(.plain)
+                                    Button { model.removeClipboardSnippet(snippet.id) } label: {
+                                        Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundColor(model.muted)
+                                    }.buttonStyle(.plain)
+                                }
+                                .padding(.horizontal, 9).padding(.vertical, 7)
+                                .background(model.surface.opacity(0.78), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(model.hairline.opacity(0.6), lineWidth: 1))
+                            }
+                            if model.clipboardSnippets.isEmpty {
+                                Text("还没有片段。保存常用回复或命令，点一下即可复制。")
+                                    .font(.system(size: 11)).foregroundColor(model.muted).padding(.top, 12)
+                            }
+                        }
+                    }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack(spacing: 6) {
+                        Text("粘贴栈 · \(model.clipboardPasteStack.count) 项").font(.system(size: 12, weight: .semibold))
+                        Spacer(minLength: 3)
+                        Button("粘贴下一项") { model.pasteNextFromStack() }
+                            .buttonStyle(PondActionStyle(model: model, prominent: true))
+                            .disabled(model.clipboardPasteStack.isEmpty)
+                        Button("清空") { model.clipboardPasteStack = [] }
+                            .buttonStyle(PondActionStyle(model: model)).disabled(model.clipboardPasteStack.isEmpty)
+                    }
+                    Text("在历史行点 ⊕ 加入队列；「粘贴下一项」会复制并（在已授权辅助功能时）向当前应用发送 ⌘V。")
+                        .font(.system(size: 10)).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
+                    ScrollView {
+                        LazyVStack(spacing: 4) {
+                            ForEach(Array(model.clipboardPasteStack.enumerated()), id: \.offset) { index, text in
+                                HStack(spacing: 6) {
+                                    Text("\(index + 1)").font(.system(size: 10, weight: .bold, design: .rounded)).foregroundColor(model.mint).frame(width: 18)
+                                    Text(text.replacingOccurrences(of: "\n", with: " ")).font(.system(size: 11)).lineLimit(1)
+                                    Spacer(minLength: 2)
+                                    Button { model.clipboardPasteStack.remove(at: index) } label: {
+                                        Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundColor(model.muted)
+                                    }.buttonStyle(.plain)
+                                }
+                                .padding(.horizontal, 8).padding(.vertical, 6)
+                                .background(model.surface.opacity(0.78), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            }
+                            if model.clipboardPasteStack.isEmpty {
+                                Text("粘贴栈为空：在「历史」里点 ⊕ 加入要连续粘贴的内容。")
+                                    .font(.system(size: 11)).foregroundColor(model.muted).padding(.top, 12)
+                            }
                         }
                     }
                 }
@@ -531,6 +631,11 @@ private struct ClipboardRow: View {
                     .frame(width: 18, height: 18)
                     .contentShape(Rectangle())
             }.buttonStyle(.plain).help(pinned ? "取消置顶" : "置顶").accessibilityLabel(pinned ? "取消置顶" : "置顶")
+            Button { model.enqueuePasteStack(text) } label: {
+                Image(systemName: "plus.circle").font(.system(size: 10.5, weight: .medium))
+                    .foregroundColor(hover ? model.mint : model.muted)
+                    .frame(width: 16, height: 18).contentShape(Rectangle())
+            }.buttonStyle(.plain).help("加入粘贴栈").accessibilityLabel("加入粘贴栈")
             Button { model.removeHistory(text) } label: {
                 Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundColor(hover ? model.coral : model.muted)
                     .frame(width: 16, height: 18)

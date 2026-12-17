@@ -1,12 +1,20 @@
+import AppKit
 import SwiftUI
 
 struct MacInsightsView: View {
     @ObservedObject var model: Monitor
+    @ObservedObject private var pond: Pond
     @State private var appRange = InsightRange.today
     @State private var networkRange = InsightRange.today
     @State private var bySwitches = false
     @State private var query = ""
     @State private var hoverAge: TimeInterval?
+    @State private var reviewExportMessage = ""
+
+    init(model: Monitor) {
+        _model = ObservedObject(wrappedValue: model)
+        _pond = ObservedObject(wrappedValue: model.pond)
+    }
 
     var body: some View {
         VStack(spacing: 10) {
@@ -19,6 +27,7 @@ struct MacInsightsView: View {
                         if model.recordsActivity {
                             todayCard(model.activity.dayFor(model.activityDate))
                             weekCard
+                            reviewCard
                         } else { activityPrompt }
                         resources
                     case .apps:
@@ -182,6 +191,118 @@ struct MacInsightsView: View {
             note("开屏按屏幕唤醒计。连续 5 分钟无输入后计为空闲，息屏和睡眠不计入用机时长。")
         }
         .caiyuCard(model, shadow: false)
+    }
+
+    private struct ReviewDay: Identifiable {
+        let id: Date
+        let label: String
+        let keys: Int
+        let activeSeconds: Int
+        let appCounts: [String: Int]
+    }
+
+    private var reviewDays: [ReviewDay] {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: model.activityDate)
+        return (0..<7).reversed().compactMap { offset -> ReviewDay? in
+            guard let date = calendar.date(byAdding: .day, value: -offset, to: today) else { return nil }
+            let day = pond.log.days[date]
+            let active = model.activity.dayFor(date).activeSeconds
+            return ReviewDay(id: date, label: offset == 0 ? "今天" : date.formatted(.dateTime.day()),
+                             keys: day?.total ?? 0, activeSeconds: active, appCounts: day?.appCounts ?? [:])
+        }
+    }
+
+    private var reviewCard: some View {
+        let days = reviewDays
+        let total = days.reduce(0) { $0 + $1.keys }
+        let activeDays = days.filter { $0.keys > 0 }.count
+        let peak = days.max { $0.keys < $1.keys }
+        let peakValue = max(1, days.map(\.keys).max() ?? 1)
+        let wpm = model.keyboardWPM
+        let lifetime = pond.log.lifetime
+        let streak = pond.log.career.streak
+        let appTotals = days.reduce(into: [String: Int]()) { result, day in
+            for (bundle, count) in day.appCounts { result[bundle, default: 0] += count }
+        }
+        let names = Dictionary(uniqueKeysWithValues: model.activity.dayFor(model.activityDate).apps.map { ($0.key, $0.value.name) })
+        let topApps = appTotals.map { (names[$0.key] ?? $0.key, $0.value) }.sorted { $0.1 > $1.1 }.prefix(3)
+        let summary = total == 0
+            ? "本周还没有键盘记录。开启键盘监听并敲几个字后，这里会出现周报。"
+            : "本周共敲 \(fmt(total)) 次，\(activeDays) 天有记录" +
+              (peak.map { "，最活跃是\($0.label)（\(fmt($0.keys)) 次）" } ?? "") +
+              (wpm.map { "；今日约 \($0) WPM" } ?? "") + "。"
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 6) {
+                heading("回顾 2.0 · 本周输入", icon: "sparkles")
+                Spacer(minLength: 3)
+                StatusChip(text: "连续 \(streak) 天", icon: "flame.fill", color: model.apricot)
+            }
+            HStack(alignment: .bottom, spacing: 7) {
+                ForEach(days) { day in
+                    VStack(spacing: 3) {
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(day.keys > 0 ? model.mint.opacity(0.18 + 0.62 * Double(day.keys) / Double(peakValue)) : model.muted.opacity(0.12))
+                            .frame(height: max(3, 34 * Double(day.keys) / Double(peakValue)))
+                        Text(day.label).font(.system(size: 9, weight: .medium)).foregroundColor(day.label == "今天" ? model.mint : model.muted)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .help("\(day.label)：\(fmt(day.keys)) 次按键")
+                }
+            }
+            Text(summary).font(.system(size: 11.5)).foregroundColor(model.ink.opacity(0.9))
+                .fixedSize(horizontal: false, vertical: true)
+            if !topApps.isEmpty {
+                HStack(spacing: 5) {
+                    Text("键盘最常用").font(.system(size: 10, weight: .medium)).foregroundColor(model.muted)
+                    ForEach(Array(topApps.enumerated()), id: \.offset) { _, item in
+                        StatusChip(text: "\(item.0) \(fmt(item.1))", icon: "keyboard", color: model.mint)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            HStack(spacing: 6) {
+                Button("导出周报 JSON") { exportReview(days: days) }
+                    .buttonStyle(PondActionStyle(model: model, prominent: true))
+                    .disabled(pond.isPreview)
+                Spacer(minLength: 0)
+                Text("累计 \(fmt(lifetime)) 次 · 只含计数").font(.system(size: 9.5)).foregroundColor(model.muted)
+            }
+            if !reviewExportMessage.isEmpty {
+                Text(reviewExportMessage).font(.system(size: 10)).foregroundColor(model.muted).lineLimit(1)
+            }
+        }
+        .caiyuCard(model, shadow: false)
+    }
+
+    private func fmt(_ value: Int) -> String {
+        NumberFormatter.localizedString(from: NSNumber(value: value), number: .decimal)
+    }
+
+    private func exportReview(days: [ReviewDay]) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "Caiyu-Weekly-Review.json"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let df = ISO8601DateFormatter()
+        let report: [String: Any] = [
+            "format": "caiyu-weekly-review",
+            "version": 1,
+            "generatedAt": df.string(from: Date()),
+            "lifetimeKeys": pond.log.lifetime,
+            "streakDays": pond.log.career.streak,
+            "todayWPM": model.keyboardWPM ?? NSNull(),
+            "days": days.map { day in
+                ["date": df.string(from: day.id), "keys": day.keys,
+                 "activeSeconds": day.activeSeconds,
+                 "apps": day.appCounts.mapValues { $0 }] as [String: Any]
+            },
+            "notes": ["只包含按键次数与活跃秒数，不包含输入内容。", "仅本机生成，不上传。"],
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: url, options: .atomic)
+            reviewExportMessage = "已导出：\(url.lastPathComponent)"
+        }
     }
 
     private var resources: some View {

@@ -6,25 +6,41 @@ import SwiftUI
 
 enum HotKeyAction: String, CaseIterable {
     case windowSwitcher
+    case windowSwitcherApp
+    case windowSwitcherSpace
     case commandCenter
+    case commandPalette
     case regionCapture
     case menuBarOrganizer
+    case menuBarPin1
+    case menuBarPin2
+    case menuBarPin3
 
     var title: String {
         switch self {
-        case .windowSwitcher: return "快速切换窗口"
+        case .windowSwitcher: return "快速切换窗口（全部）"
+        case .windowSwitcherApp: return "切换当前应用的窗口"
+        case .windowSwitcherSpace: return "切换当前桌面的窗口"
         case .commandCenter: return "全景调度台"
+        case .commandPalette: return "全局命令面板"
         case .regionCapture: return "区域截图并钉到桌面"
         case .menuBarOrganizer: return "收起 / 展开菜单栏隐藏区"
+        case .menuBarPin1: return "单项热键 · 槽位 1"
+        case .menuBarPin2: return "单项热键 · 槽位 2"
+        case .menuBarPin3: return "单项热键 · 槽位 3"
         }
     }
 
     var detail: String {
         switch self {
         case .windowSwitcher: return "呼出窗口切换面板，按住再加 ⇧ 反向"
+        case .windowSwitcherApp: return "只列当前前台应用的窗口，默认 ⌥⌘Tab"
+        case .windowSwitcherSpace: return "只列当前桌面的窗口，默认 ⌥`"
         case .commandCenter: return "全屏查看窗口与 CPU / 内存排行，回车跳转"
+        case .commandPalette: return "搜索页面、菜单栏图标、剪贴板与命令"
         case .regionCapture: return "全局可用，截完自动钉在桌面"
         case .menuBarOrganizer: return "隐藏或显示选中的菜单栏图标；需先启用整理"
+        case .menuBarPin1, .menuBarPin2, .menuBarPin3: return "在菜单栏整理页把应用固定到槽位后生效"
         }
     }
 
@@ -34,12 +50,20 @@ enum HotKeyAction: String, CaseIterable {
         switch self {
         case .windowSwitcher:
             return HotKeyShortcut(keyCode: UInt32(kVK_Tab), modifiers: UInt32(optionKey))
+        case .windowSwitcherApp:
+            return HotKeyShortcut(keyCode: UInt32(kVK_Tab), modifiers: UInt32(optionKey | cmdKey))
+        case .windowSwitcherSpace:
+            return HotKeyShortcut(keyCode: UInt32(kVK_ANSI_Grave), modifiers: UInt32(optionKey))
         case .commandCenter:
             return HotKeyShortcut(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey))
+        case .commandPalette:
+            return HotKeyShortcut(keyCode: UInt32(kVK_ANSI_K), modifiers: UInt32(optionKey | cmdKey))
         case .regionCapture:
             return HotKeyShortcut(keyCode: UInt32(kVK_ANSI_4), modifiers: UInt32(optionKey | cmdKey))
         case .menuBarOrganizer:
             return HotKeyShortcut(keyCode: UInt32(kVK_ANSI_M), modifiers: UInt32(optionKey | cmdKey))
+        case .menuBarPin1, .menuBarPin2, .menuBarPin3:
+            return nil
         }
     }
 }
@@ -129,9 +153,13 @@ extension Notification.Name {
 final class HotKeyManager {
     static let shared = HotKeyManager()
     var onWindowSwitcher: ((Bool) -> Void)?
+    var onWindowSwitcherApp: ((Bool) -> Void)?
+    var onWindowSwitcherSpace: ((Bool) -> Void)?
     var onCommandCenter: (() -> Void)?
+    var onCommandPalette: (() -> Void)?
     var onRegionCapture: (() -> Void)?
     var onMenuBarOrganizer: (() -> Void)?
+    var onMenuBarPin: ((Int) -> Void)?
 
     private var eventHandler: EventHandlerRef?
     private var nextID: UInt32 = 1
@@ -178,8 +206,26 @@ final class HotKeyManager {
                 register(.windowSwitcher, shortcut: reverse, backward: true)
             }
         }
+        for (action, binding) in [(HotKeyAction.windowSwitcherApp, onWindowSwitcherApp != nil),
+                                  (.windowSwitcherSpace, onWindowSwitcherSpace != nil)] where binding {
+            if let shortcut = HotKeyStore.shortcut(for: action) {
+                register(action, shortcut: shortcut, backward: false)
+                if !shortcut.hasShift {
+                    let reverse = HotKeyShortcut(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers | UInt32(shiftKey))
+                    register(action, shortcut: reverse, backward: true)
+                }
+            }
+        }
         if let commandCenter = HotKeyStore.shortcut(for: .commandCenter) {
             register(.commandCenter, shortcut: commandCenter, backward: false)
+        }
+        if let palette = HotKeyStore.shortcut(for: .commandPalette) {
+            register(.commandPalette, shortcut: palette, backward: false)
+        }
+        for action in [HotKeyAction.menuBarPin1, .menuBarPin2, .menuBarPin3] {
+            if let shortcut = HotKeyStore.shortcut(for: action) {
+                register(action, shortcut: shortcut, backward: false)
+            }
         }
         if let capture = HotKeyStore.shortcut(for: .regionCapture) {
             register(.regionCapture, shortcut: capture, backward: false)
@@ -210,9 +256,15 @@ final class HotKeyManager {
         guard let entry = registered[id] else { return }
         switch entry.action {
         case .windowSwitcher: onWindowSwitcher?(!entry.backward)
+        case .windowSwitcherApp: onWindowSwitcherApp?(!entry.backward)
+        case .windowSwitcherSpace: onWindowSwitcherSpace?(!entry.backward)
         case .commandCenter: onCommandCenter?()
+        case .commandPalette: onCommandPalette?()
         case .regionCapture: onRegionCapture?()
         case .menuBarOrganizer: onMenuBarOrganizer?()
+        case .menuBarPin1: onMenuBarPin?(0)
+        case .menuBarPin2: onMenuBarPin?(1)
+        case .menuBarPin3: onMenuBarPin?(2)
         }
     }
 
@@ -362,11 +414,25 @@ final class AppRecency {
 
 // MARK: - 快速切换窗口（AltTab 风格面板）
 
+enum SwitcherScope: Equatable {
+    case all, currentApp, currentSpace
+
+    var title: String {
+        switch self {
+        case .all: return "全部窗口"
+        case .currentApp: return "当前应用"
+        case .currentSpace: return "当前桌面"
+        }
+    }
+}
+
 final class WindowSwitcherModel: ObservableObject {
     @Published private(set) var windows: [WindowSnapshot] = []
     @Published private(set) var trusted = true
     @Published var query = "" { didSet { cursor = 0 } }
     @Published var currentAppOnly = false { didSet { cursor = 0 } }
+    @Published var scope: SwitcherScope = .all { didSet { cursor = 0 } }
+    @Published var style = 0
     @Published var cursor = 0
     let driver = AXWindowDriver()
 
@@ -374,10 +440,33 @@ final class WindowSwitcherModel: ObservableObject {
         windows.first { $0.frontmostApp }?.appName
     }
 
+    private func onscreenKeys() -> [(pid: pid_t, frame: CGRect)] {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
+        return list.compactMap { info in
+            guard let pid = info[kCGWindowOwnerPID as String] as? Int,
+                  let dict = info[kCGWindowBounds as String] as? [String: Any],
+                  let x = dict["X"] as? Double, let y = dict["Y"] as? Double,
+                  let w = dict["Width"] as? Double, let h = dict["H"] as? Double else { return nil }
+            return (pid_t(pid), CGRect(x: x, y: y, width: w, height: h))
+        }
+    }
+
+    private func isOnCurrentSpace(_ window: WindowSnapshot, keys: [(pid: pid_t, frame: CGRect)]) -> Bool {
+        keys.contains { key in
+            guard key.pid == window.pid else { return false }
+            let inter = key.frame.intersection(window.frame)
+            return !inter.isNull && inter.width * inter.height > min(300, window.frame.width * window.frame.height * 0.2)
+        }
+    }
+
     var filtered: [WindowSnapshot] {
         var list = windows
-        if currentAppOnly, let front = frontmostAppName {
+        if currentAppOnly || scope == .currentApp, let front = frontmostAppName {
             list = list.filter { $0.appName == front }
+        }
+        if scope == .currentSpace && !currentAppOnly {
+            let keys = onscreenKeys()
+            list = list.filter { isOnCurrentSpace($0, keys: keys) }
         }
         guard !query.trimmingCharacters(in: .whitespaces).isEmpty else { return list }
         let matcher = WindowQuery(query)
@@ -447,18 +536,24 @@ final class WindowSwitcherController: NSObject, NSWindowDelegate {
     private var panel: SwitcherPanel?
     private var previousPID: pid_t?
 
-    func trigger(forward: Bool) {
+    func trigger(forward: Bool, scope: SwitcherScope = .all) {
         if let panel, panel.isVisible {
+            if model.scope != scope {
+                model.scope = scope
+                model.cursor = 0
+            }
             model.move(forward ? 1 : -1)
             return
         }
-        show(forward: forward)
+        show(forward: forward, scope: scope)
     }
 
-    private func show(forward: Bool) {
+    private func show(forward: Bool, scope: SwitcherScope = .all) {
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         previousPID = front == ProcessInfo.processInfo.processIdentifier ? nil : front
         model.clear()
+        model.scope = scope
+        model.style = UserDefaults.standard.integer(forKey: "caiyu.switcher.style")
         model.refresh()
         let count = model.filtered.count
         model.cursor = forward ? (count > 1 ? 1 : 0) : max(0, count - 1)
@@ -598,11 +693,11 @@ struct WindowSwitcherView: View {
                 Button {
                     model.currentAppOnly.toggle()
                 } label: {
-                    Text(model.currentAppOnly ? "仅 \(model.frontmostAppName ?? "当前应用")" : "全部应用")
+                    Text(model.currentAppOnly ? "仅 \(model.frontmostAppName ?? "当前应用")" : model.scope.title)
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundColor(model.currentAppOnly ? Color(hex: 0x0E2C34) : SwitcherTheme.muted)
+                        .foregroundColor(model.currentAppOnly || model.scope != .all ? Color(hex: 0x0E2C34) : SwitcherTheme.muted)
                         .padding(.horizontal, 7).padding(.vertical, 3)
-                        .background(model.currentAppOnly ? SwitcherTheme.mint : Color.white.opacity(0.06), in: Capsule())
+                        .background(model.currentAppOnly || model.scope != .all ? SwitcherTheme.mint : Color.white.opacity(0.06), in: Capsule())
                 }
                 .buttonStyle(.plain)
                 .help("只显示当前前台应用的窗口（⌘A）")
@@ -625,13 +720,21 @@ struct WindowSwitcherView: View {
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        VStack(spacing: 4) {
-                            ForEach(Array(items.enumerated()), id: \.offset) { index, window in
-                                row(window, index: index)
-                                    .id(index)
+                        if model.style == 2 {
+                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 5), GridItem(.flexible(), spacing: 5)], spacing: 5) {
+                                ForEach(Array(items.enumerated()), id: \.offset) { index, window in
+                                    gridCell(window, index: index).id(index)
+                                }
                             }
+                            .padding(.vertical, 1)
+                        } else {
+                            VStack(spacing: model.style == 1 ? 2 : 4) {
+                                ForEach(Array(items.enumerated()), id: \.offset) { index, window in
+                                    row(window, index: index).id(index)
+                                }
+                            }
+                            .padding(.vertical, 1)
                         }
-                        .padding(.vertical, 1)
                     }
                     .scrollIndicators(.visible)
                     .onChange(of: model.cursor) { value in
@@ -690,14 +793,16 @@ struct WindowSwitcherView: View {
                     }
                     Text(window.title).font(.system(size: 12.5, weight: .medium)).foregroundColor(SwitcherTheme.ink)
                         .lineLimit(1).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-                    Text("\(WindowLayout.screenName(for: window.frame, screens: NSScreen.screens) ?? "屏幕") · \(Int(window.frame.width))×\(Int(window.frame.height))")
-                        .font(.system(size: 9.5)).foregroundColor(SwitcherTheme.muted).monospacedDigit().lineLimit(1)
+                    if model.style != 1 {
+                        Text("\(WindowLayout.screenName(for: window.frame, screens: NSScreen.screens) ?? "屏幕") · \(Int(window.frame.width))×\(Int(window.frame.height))")
+                            .font(.system(size: 9.5)).foregroundColor(SwitcherTheme.muted).monospacedDigit().lineLimit(1)
+                    }
                 }
                 if selected {
                     Image(systemName: "return").font(.system(size: 10, weight: .semibold)).foregroundColor(SwitcherTheme.mint)
                 }
             }
-            .padding(.horizontal, 10).padding(.vertical, 8)
+            .padding(.horizontal, 10).padding(.vertical, model.style == 1 ? 5 : 8)
             .background(selected ? SwitcherTheme.mint.opacity(0.18) : Color.white.opacity(0.035),
                         in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -707,6 +812,31 @@ struct WindowSwitcherView: View {
         .buttonStyle(.plain)
         .onHover { inside in if inside { model.cursor = index } }
         .accessibilityLabel("切换到 \(window.appName)，\(window.title)")
+    }
+
+    private func gridCell(_ window: WindowSnapshot, index: Int) -> some View {
+        let selected = index == model.cursor
+        return Button {
+            model.cursor = index
+            onPick()
+        } label: {
+            HStack(spacing: 7) {
+                Image(nsImage: appIcon(window.pid)).resizable().interpolation(.high).frame(width: 24, height: 24)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(window.appName).font(.system(size: 9.5, weight: .semibold)).foregroundColor(SwitcherTheme.mint).lineLimit(1)
+                    Text(window.title).font(.system(size: 11, weight: .medium)).foregroundColor(SwitcherTheme.ink).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8).padding(.vertical, 7)
+            .background(selected ? SwitcherTheme.mint.opacity(0.18) : Color.white.opacity(0.035),
+                        in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .stroke(selected ? SwitcherTheme.mint.opacity(0.5) : SwitcherTheme.hairline, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in if inside { model.cursor = index } }
     }
 
     private func tag(_ text: String, color: Color) -> some View {

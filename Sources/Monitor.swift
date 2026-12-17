@@ -238,10 +238,12 @@ final class Monitor: ObservableObject {
     let pond: Pond
     let fan: FanControl
     let permissions: PermissionCenter
-    private let preferences: UserDefaults?
+    let preferences: UserDefaults?
     private let activityDefaults: UserDefaults?
     var localDataDefaults: UserDefaults? { activityDefaults }
     @Published var showOnboarding = false
+    /// 命令面板 / URL Scheme 请求打开设置页；Dashboard 监听后切到设置。
+    @Published var settingsRequestToken = 0
     private var lastActivityData: Data?
     @Published var page = 0 {
         didSet { syncNetworkMonitor(); syncUsageTimer() }
@@ -493,6 +495,138 @@ final class Monitor: ObservableObject {
     }
     static let menuClickOverviewKey = "caiyu.menuClickOverview"
 
+    // MARK: 0.11 全局能力与提醒
+
+    var syncGlanceBar: (() -> Void)?
+    @Published var efficiencyMode = false {
+        didSet {
+            guard efficiencyMode != oldValue else { return }
+            preferences?.set(efficiencyMode, forKey: "caiyu.efficiency.mode")
+            syncUsageTimer()
+        }
+    }
+    @Published var adaptiveSampling = true {
+        didSet {
+            guard adaptiveSampling != oldValue else { return }
+            preferences?.set(adaptiveSampling, forKey: "caiyu.efficiency.adaptive")
+            syncUsageTimer()
+        }
+    }
+    @Published var glanceBarEnabled = false {
+        didSet {
+            guard glanceBarEnabled != oldValue else { return }
+            preferences?.set(glanceBarEnabled, forKey: "caiyu.glanceBar")
+            syncGlanceBar?()
+        }
+    }
+    @Published var switcherStyle = 0 {
+        didSet { preferences?.set(switcherStyle, forKey: "caiyu.switcher.style") }
+    }
+    @Published var menuBarNetworkStyle = 0 {
+        didSet {
+            preferences?.set(menuBarNetworkStyle, forKey: "caiyu.menubar.networkStyle")
+            updateStatusItem?()
+        }
+    }
+    @Published var screenshotAutoOCR = false {
+        didSet { preferences?.set(screenshotAutoOCR, forKey: "caiyu.screenshot.autoOCR") }
+    }
+    @Published var alertRules = AlertRules() {
+        didSet {
+            guard alertRules != oldValue else { return }
+            saveExtended("alert.rules", alertRules)
+        }
+    }
+    @Published var alertLog: [AlertEvent] = [] {
+        didSet { saveExtended("alert.log", alertLog) }
+    }
+    var alertLastFired: [String: Date] = [:]
+    @Published var temperatures: [String: Double] = [:]
+
+    // MARK: 0.11 电池养护与趋势
+
+    @Published var batteryPlan = BatteryCarePlan() {
+        didSet {
+            guard batteryPlan != oldValue else { return }
+            saveExtended("battery.plan", batteryPlan)
+        }
+    }
+    @Published var batteryHealthHistory: [BatteryHealthPoint] = [] {
+        didSet { saveExtended("battery.health", batteryHealthHistory) }
+    }
+
+    // MARK: 0.11 剪贴板隐私与增强
+
+    @Published var clipboardPaused = false {
+        didSet {
+            preferences?.set(clipboardPaused, forKey: "caiyu.clipboard.paused")
+            syncClipboardTimer()
+        }
+    }
+    @Published var clipboardPersist = false {
+        didSet {
+            preferences?.set(clipboardPersist, forKey: "caiyu.clipboard.persist")
+            if clipboardPersist { persistClipboardVault() } else { removeClipboardVault() }
+        }
+    }
+    @Published var clipboardExcludedApps: Set<String> = ClipboardPrivacy.defaultExcludedBundles {
+        didSet { preferences?.set(clipboardExcludedApps.sorted(), forKey: "caiyu.clipboard.excluded") }
+    }
+    @Published var clipboardSnippets: [ClipboardSnippet] = [] {
+        didSet { saveExtended("clipboard.snippets", clipboardSnippets) }
+    }
+    @Published var clipboardPasteStack: [String] = [] {
+        didSet {
+            if let preferences {
+                preferences.set(clipboardPasteStack, forKey: "caiyu.clipboard.pasteStack")
+            }
+        }
+    }
+    var clipboardVaultLoaded = false
+
+    // MARK: 0.11 菜单栏三分区、单项热键与预设
+
+    @Published var menuBarOrganizerAlwaysHiddenApps: Set<String> = [] {
+        didSet {
+            guard menuBarOrganizerAlwaysHiddenApps != oldValue else { return }
+            preferences?.set(menuBarOrganizerAlwaysHiddenApps.sorted(), forKey: "caiyu.menubar.alwaysHidden")
+            syncMenuBarOrganizer?()
+        }
+    }
+    @Published var menuBarOrganizerOrder: [String] = [] {
+        didSet {
+            guard menuBarOrganizerOrder != oldValue else { return }
+            preferences?.set(menuBarOrganizerOrder, forKey: "caiyu.menubar.order")
+        }
+    }
+    @Published var menuBarPinnedSlots: [String?] = [nil, nil, nil] {
+        didSet {
+            guard menuBarPinnedSlots != oldValue else { return }
+            if let preferences {
+                preferences.set(menuBarPinnedSlots.map { $0 ?? "" }, forKey: "caiyu.menubar.pinned")
+            }
+        }
+    }
+    @Published var menuBarPresets: [MenuBarPreset] = [] {
+        didSet { saveExtended("menubar.presets", menuBarPresets) }
+    }
+    @Published var menuBarBatteryPresetName = "" {
+        didSet { preferences?.set(menuBarBatteryPresetName, forKey: "caiyu.menubar.batteryPreset") }
+    }
+    @Published var menuBarCrowdingWarn = true {
+        didSet { preferences?.set(menuBarCrowdingWarn, forKey: "caiyu.menubar.crowding") }
+    }
+    @Published var menuBarCompactStatus = false {
+        didSet {
+            preferences?.set(menuBarCompactStatus, forKey: "caiyu.menubar.compactStatus")
+            updateStatusItem?()
+        }
+    }
+    @Published var widgetScene: WidgetScenePreset? {
+        didSet { preferences?.set(widgetScene?.rawValue ?? "", forKey: "caiyu.widgets.scene") }
+    }
+    var lastBatteryPresetApplied = ""
+
     // MARK: 菜单栏图标整理
 
     @Published var menuBarOrganizerEnabled = false {
@@ -532,6 +666,7 @@ final class Monitor: ObservableObject {
     @Published var menuBarOrganizerNative = true
     @Published var menuBarOrganizerNeedsApplications = false
     var syncMenuBarOrganizer: (() -> Void)?
+    var openMenuBarMenuItem: ((String) -> Void)?
     var toggleMenuBarOrganizerCollapsed: (() -> Void)?
     var scanMenuBarOrganizer: (() -> Void)?
     @Published var clipboardSources: [String: String] = [:]
@@ -583,8 +718,57 @@ final class Monitor: ObservableObject {
         menuBarOrganizerHiddenApps = Set(stored?.stringArray(forKey: MenuBarOrganizerKeys.hiddenApps) ?? [])
         menuBarOrganizerAutoHide = stored?.double(forKey: MenuBarOrganizerKeys.autoHide) ?? 0
         menuBarOrganizerStartCollapsed = stored?.bool(forKey: MenuBarOrganizerKeys.startCollapsed) ?? false
+        menuBarOrganizerAlwaysHiddenApps = Set(stored?.stringArray(forKey: "caiyu.menubar.alwaysHidden") ?? [])
+        menuBarOrganizerOrder = stored?.stringArray(forKey: "caiyu.menubar.order") ?? []
+        if let pinned = stored?.stringArray(forKey: "caiyu.menubar.pinned") {
+            var slots = Array(pinned.prefix(3)).map { $0.isEmpty ? nil : $0 } as [String?]
+            while slots.count < 3 { slots.append(nil) }
+            menuBarPinnedSlots = slots
+        }
+        menuBarBatteryPresetName = stored?.string(forKey: "caiyu.menubar.batteryPreset") ?? ""
+        menuBarCrowdingWarn = stored?.object(forKey: "caiyu.menubar.crowding") as? Bool ?? true
+        menuBarCompactStatus = stored?.bool(forKey: "caiyu.menubar.compactStatus") ?? false
+        menuBarNetworkStyle = stored?.integer(forKey: "caiyu.menubar.networkStyle") ?? 0
+        switcherStyle = stored?.integer(forKey: "caiyu.switcher.style") ?? 0
+        efficiencyMode = stored?.bool(forKey: "caiyu.efficiency.mode") ?? false
+        adaptiveSampling = stored?.object(forKey: "caiyu.efficiency.adaptive") as? Bool ?? true
+        glanceBarEnabled = stored?.bool(forKey: "caiyu.glanceBar") ?? false
+        screenshotAutoOCR = stored?.bool(forKey: "caiyu.screenshot.autoOCR") ?? false
+        clipboardPaused = stored?.bool(forKey: "caiyu.clipboard.paused") ?? false
+        clipboardPersist = stored?.object(forKey: "caiyu.clipboard.persist") as? Bool ?? false
+        if let excluded = stored?.stringArray(forKey: "caiyu.clipboard.excluded") {
+            clipboardExcludedApps = Set(excluded)
+        }
+        if let raw = stored?.string(forKey: "caiyu.widgets.scene") {
+            widgetScene = WidgetScenePreset(rawValue: raw)
+        }
+        if let data = stored?.data(forKey: "caiyu.ext.alert.rules"), let value = try? JSONDecoder().decode(AlertRules.self, from: data) {
+            alertRules = value
+        }
+        if let data = stored?.data(forKey: "caiyu.ext.alert.log"), let value = try? JSONDecoder().decode([AlertEvent].self, from: data) {
+            alertLog = value
+        }
+        if let data = stored?.data(forKey: "caiyu.ext.battery.plan"), let value = try? JSONDecoder().decode(BatteryCarePlan.self, from: data) {
+            batteryPlan = value
+        }
+        if let data = stored?.data(forKey: "caiyu.ext.battery.health"), let value = try? JSONDecoder().decode([BatteryHealthPoint].self, from: data) {
+            batteryHealthHistory = value
+        }
+        if let data = stored?.data(forKey: "caiyu.ext.clipboard.snippets"), let value = try? JSONDecoder().decode([ClipboardSnippet].self, from: data) {
+            clipboardSnippets = value
+        }
+        clipboardPasteStack = stored?.stringArray(forKey: "caiyu.clipboard.pasteStack") ?? []
+        if let data = stored?.data(forKey: "caiyu.ext.menubar.presets"), let value = try? JSONDecoder().decode([MenuBarPreset].self, from: data) {
+            menuBarPresets = value
+        }
         workApps = Set(self.activityDefaults?.stringArray(forKey: "activityWorkApps") ?? [])
         loadActivity()
+        if !preview {
+            loadClipboardVault()
+            if clipboardPersist && history.isEmpty && !pinned.isEmpty { history = [] }
+        }
+        fan.temperatureProvider = { [weak self] in self?.temperatures["CPU"] }
+        fan.externalPowerProvider = { [weak self] in self?.power.state != "使用电池" }
     }
 
     func refreshLaunchAtLogin() { if preferences != nil { launchAtLogin = SMAppService.mainApp.status == .enabled } }
@@ -600,7 +784,7 @@ final class Monitor: ObservableObject {
         launchAtLogin = SMAppService.mainApp.status == .enabled
     }
 
-    private var lastChange = -1
+    var lastChange = -1
     private var clipboardTimer: Timer?
     private var usageTimer: Timer?
     private var activityTimer: Timer?
@@ -663,12 +847,20 @@ final class Monitor: ObservableObject {
 
     private func syncClipboardTimer() {
         clipboardTimer?.invalidate()
-        guard preferences != nil, recording else { return }
+        guard preferences != nil, recording, !clipboardPaused else { return }
         lastChange = NSPasteboard.general.changeCount
         clipboardTimer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: true) { [weak self] _ in self?.poll(.general) }
     }
 
     private var needsResourceSample: Bool { resourceWidgetOn || popoverVisible || overviewVisible }
+
+    /// 0.11 能效预算：面板 / 全景可见时保持 2 秒；后台可切到省电采样。
+    var effectiveSampleInterval: Double {
+        if overviewVisible || popoverVisible { return 2 }
+        if efficiencyMode { return 6 }
+        if adaptiveSampling && power.state == "使用电池" { return 4 }
+        return 2
+    }
 
     private func syncUsageTimer() {
         guard servicesActive else { return }
@@ -678,10 +870,13 @@ final class Monitor: ObservableObject {
         }
         let active = !sleeping && (needsResourceSample || recordsNetwork || menuBarNetwork || networkWidgetOn)
         if active {
-            if usageTimer != nil {
+            let interval = effectiveSampleInterval
+            if let timer = usageTimer, abs(timer.timeInterval - interval) < 0.05 {
                 if needsResourceSample && usage.previous == nil { usage.sampleResources() }
                 return
             }
+            usageTimer?.invalidate()
+            usageTimer = nil
             sampleUsage()
             if overviewVisible {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
@@ -689,7 +884,7 @@ final class Monitor: ObservableObject {
                     self.sampleUsage()
                 }
             }
-            usageTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] timer in
+            usageTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] timer in
                 guard let self, self.usageTimer === timer else { return }
                 self.sampleUsage()
             }
@@ -710,6 +905,7 @@ final class Monitor: ObservableObject {
         }
         usage.recordHistory()
         recordNetworkSample()
+        evaluateAlerts()
     }
 
     // System sleep is also a network boundary when app tracking is off.
@@ -1009,14 +1205,20 @@ final class Monitor: ObservableObject {
         DispatchQueue.global(qos: .utility).async {
             let snapshot = Power.read()
             let batterySnapshot = BatteryReading.read()
+            let temperatureSnapshot = TemperatureReader().sample()
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.power = snapshot
                 self.battery = batterySnapshot
                 self.display = displaySnapshot
+                self.temperatures = temperatureSnapshot
                 if let level = displaySnapshot.brightness {
                     self.recordBrightness(level, at: Date())
                 }
+                self.recordBatteryHealthIfNeeded()
+                self.applyBatteryPlanIfNeeded()
+                self.applyBatteryPresetIfNeeded()
+                self.evaluateAlerts()
                 self.refreshing = false
             }
         }
@@ -1038,11 +1240,15 @@ final class Monitor: ObservableObject {
     func poll(_ board: NSPasteboard) {
         guard lastChange != board.changeCount else { return }
         lastChange = board.changeCount
+        guard !clipboardPaused else { return }
+        let front = NSWorkspace.shared.frontmostApplication
+        if let bundle = front?.bundleIdentifier, clipboardExcludedApps.contains(bundle) { return }
         let excluded = ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType", "org.nspasteboard.AutoGeneratedType", "org.nspasteboard.SensitiveType", "com.agilebits.onepassword"]
         guard let types = board.types, !types.contains(where: { excluded.contains($0.rawValue) }),
               let text = board.string(forType: .string), text.utf8.count <= 65536,
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        ingestClipboard(text, source: NSWorkspace.shared.frontmostApplication?.localizedName)
+        if ClipboardPrivacy.containsSecret(text) { return }
+        ingestClipboard(text, source: front?.localizedName)
     }
 
     /// 记录一条被动剪贴板文本；来源应用只留在内存，随文本一起删除或退出清空。
@@ -1055,6 +1261,7 @@ final class Monitor: ObservableObject {
         }
         let keep = Set(history).union(pinned)
         clipboardSources = clipboardSources.filter { keep.contains($0.key) }
+        persistClipboardVault()
     }
 
     func copy(_ text: String) {
@@ -1088,17 +1295,21 @@ final class Monitor: ObservableObject {
         } else {
             pinned.insert(text, at: 0)
         }
+        persistClipboardVault()
     }
 
     func removeHistory(_ text: String) {
         history.removeAll { $0 == text }
         pinned.removeAll { $0 == text }
         clipboardSources.removeValue(forKey: text)
+        persistClipboardVault()
     }
 
     func clearHistory() {
         history = []
         pinned = []
         clipboardSources.removeAll()
+        clipboardPasteStack = []
+        persistClipboardVault()
     }
 }

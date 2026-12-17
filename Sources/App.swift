@@ -8,6 +8,9 @@ enum StatusBarLayout {
     static let iconLength: CGFloat = 30
     /// 很小的竖排两行区域：同时显示 ↓ 与 ↑ 两行速率。
     static let networkLength: CGFloat = 40
+    /// 0.11 合并槽位：网速 + CPU 仍小于 60pt，不遮挡其他菜单栏项。
+    static let mergedLength: CGFloat = 56
+    static let mergedFontSize: CGFloat = 8.5
     static let networkFontSize: CGFloat = 9
     static let networkLineHeight: CGFloat = 9.5
     static let maxSampleTitle = "↓999M\n↑999M"
@@ -26,6 +29,81 @@ enum StatusBarLayout {
     }
 }
 
+/// 菜单栏两行网速视图：箭头列与数字列使用固定坐标，避免不同位数时左右跳动或视觉发歪。
+final class StatusSpeedView: NSView {
+    private let downArrow = StatusSpeedView.makeLabel("↓", alignment: .right, font: .systemFont(ofSize: 8.5, weight: .semibold))
+    private let upArrow = StatusSpeedView.makeLabel("↑", alignment: .right, font: .systemFont(ofSize: 8.5, weight: .semibold))
+    private let downValue = StatusSpeedView.makeLabel("", alignment: .left, font: StatusBarLayout.networkFont)
+    private let upValue = StatusSpeedView.makeLabel("", alignment: .left, font: StatusBarLayout.networkFont)
+    private let stateLabel = StatusSpeedView.makeLabel("", alignment: .center, font: StatusBarLayout.networkFont)
+    private var merged = false
+    private(set) var displayText = ""
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        for label in [downArrow, upArrow, downValue, upValue, stateLabel] {
+            addSubview(label)
+            label.isHidden = true
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private static func makeLabel(_ text: String, alignment: NSTextAlignment, font: NSFont) -> NSTextField {
+        let label = NSTextField(labelWithString: text)
+        label.font = font
+        label.alignment = alignment
+        label.textColor = .labelColor
+        label.backgroundColor = .clear
+        label.isBordered = false
+        label.isEditable = false
+        label.isSelectable = false
+        label.lineBreakMode = .byClipping
+        label.maximumNumberOfLines = 1
+        label.cell?.usesSingleLineMode = true
+        label.translatesAutoresizingMaskIntoConstraints = true
+        return label
+    }
+
+    func update(text: String, merged: Bool) {
+        displayText = text
+        self.merged = merged
+        let lines = text.components(separatedBy: "\n")
+        let live = lines.count == 2 && lines[0].hasPrefix("↓") && lines[1].hasPrefix("↑")
+        for label in [downArrow, upArrow, downValue, upValue] { label.isHidden = !live }
+        stateLabel.isHidden = live
+        if live {
+            downValue.stringValue = String(lines[0].dropFirst())
+            upValue.stringValue = String(lines[1].dropFirst())
+            let valueFont = merged ? NSFont.monospacedDigitSystemFont(ofSize: StatusBarLayout.mergedFontSize, weight: .medium) : StatusBarLayout.networkFont
+            downValue.font = valueFont
+            upValue.font = valueFont
+        } else {
+            stateLabel.stringValue = text.replacingOccurrences(of: "\n", with: " ")
+        }
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+    }
+
+    override func layout() {
+        super.layout()
+        let rowHeight: CGFloat = 11
+        let blockHeight = rowHeight * 2
+        let topY = floor((bounds.height - blockHeight) / 2)
+        let pad: CGFloat = merged ? 2 : 3
+        let totalWidth = max(0, bounds.width - pad * 2)
+        let arrowWidth: CGFloat = 8
+        stateLabel.frame = NSRect(x: 0, y: floor((bounds.height - rowHeight) / 2), width: bounds.width, height: rowHeight)
+        downArrow.frame = NSRect(x: pad, y: topY, width: arrowWidth, height: rowHeight)
+        upArrow.frame = NSRect(x: pad, y: topY + rowHeight, width: arrowWidth, height: rowHeight)
+        downValue.frame = NSRect(x: pad + arrowWidth, y: topY, width: max(0, totalWidth - arrowWidth), height: rowHeight)
+        upValue.frame = NSRect(x: pad + arrowWidth, y: topY + rowHeight, width: max(0, totalWidth - arrowWidth), height: rowHeight)
+    }
+}
+
 @main
 struct CaiyuApp: App {
     @NSApplicationDelegateAdaptor(Delegate.self) var delegate
@@ -33,9 +111,11 @@ struct CaiyuApp: App {
 }
 
 final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, WidgetPanelMoveHandler {
-    let model = Monitor()
+    /// 延迟创建：只读 CLI 在构造 Monitor 之前就会退出，不读偏好、不启动采样、不申请权限。
+    lazy var model = Monitor()
     let popup = NSPopover()
     lazy var status = NSStatusBar.system.statusItem(withLength: StatusBarLayout.iconLength)
+    let speedView = StatusSpeedView(frame: .zero)
     var organizer: MenuBarOrganizerController?
     var pondPreviewWindow: NSWindow?
     var widgetPanels: [WidgetKind: WidgetPanel] = [:]
@@ -47,6 +127,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
     static let baseHeight: CGFloat = Dashboard.baseHeight
 
     @MainActor func applicationDidFinishLaunching(_ notification: Notification) {
+        if CLIStatus.runIfRequested() { exit(0) }
         if CommandLine.arguments.contains("--check") {
             if CommandLine.arguments.contains("--menu-only") {
                 checkStatusMenu()
@@ -100,9 +181,17 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
             self.organizer = organizer
             organizer.openPage = { [weak self] in self?.openMenuBarOrganizerFromAnywhere() }
             organizer.install()
+            CommandPaletteController.shared.configure(model: model, organizer: organizer)
+            CommandPaletteController.shared.onOpenPage = { [weak self] page in self?.openPageFromOverlay(page) }
+            GlanceBarController.shared.onClick = { [weak self] in
+                DispatchQueue.main.async { self?.openPopupFromOverlay() }
+            }
         }
         installHotKeys()
         syncWidgets()
+        if !model.pond.isPreview, model.glanceBarEnabled {
+            GlanceBarController.shared.sync(model: model, enabled: true)
+        }
         if CommandLine.arguments.contains("--demo") {
             model.pond.preview(PondLog.sample())
         } else {
@@ -231,6 +320,8 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
     func applicationWillTerminate(_ notification: Notification) {
         guard !model.pond.isPreview else { return }
         CommandCenterController.shared.close(refocus: false)
+        CommandPaletteController.shared.close()
+        GlanceBarController.shared.close()
         model.fan.prepareForQuit()
         model.flushActivity()
         model.pond.save()
@@ -348,7 +439,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
         model.updateStatusItem = { [weak self] in self?.updateStatusItem() }
         updateStatusItem()
         precondition(status.length == StatusBarLayout.iconLength)
-        precondition(button.title.isEmpty && button.image?.isTemplate == true)
+        precondition(button.title.isEmpty && button.image?.isTemplate == true && speedView.isHidden)
         precondition(button.image?.size == NSSize(width: 18, height: 18))
         func choose(_ name: String) {
             let menu = makeStatusMenu()
@@ -359,16 +450,17 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
         }
         choose("菜单栏显示实时网速")
         precondition(status.length == StatusBarLayout.networkLength && button.alignment == .center)
-        precondition(button.title == "采样中" && button.image == nil)
+        precondition(button.title.isEmpty && button.image == nil && !speedView.isHidden && speedView.displayText == "采样中")
         precondition(StatusBarLayout.titleFits(StatusBarLayout.maxSampleTitle, font: StatusBarLayout.networkFont))
         PondSnapshotAudit.loadInsights(into: model, date: model.activityDate)
         updateStatusItem()
         precondition(status.length == StatusBarLayout.networkLength)
-        precondition(button.title.contains("↓") && button.title.contains("↑") && button.title.contains("\n"))
-        precondition(button.title.components(separatedBy: "\n").count == 2)
-        precondition(StatusBarLayout.titleFits(button.title))
+        let speedText = speedView.displayText
+        precondition(speedText.contains("↓") && speedText.contains("↑") && speedText.contains("\n"))
+        precondition(speedText.components(separatedBy: "\n").count == 2)
+        precondition(StatusBarLayout.titleFits(speedText))
         choose("菜单栏显示实时网速")
-        precondition(status.length == StatusBarLayout.iconLength && button.image?.isTemplate == true && button.title.isEmpty)
+        precondition(status.length == StatusBarLayout.iconLength && button.image?.isTemplate == true && button.title.isEmpty && speedView.isHidden)
         for (name, tab) in [("应用使用排行", InsightTab.apps), ("网络波动与流量", .network), ("今日用机与开屏", .today)] {
             choose(name)
             precondition(popup.isShown && model.page == AppPage.activity && model.insightTab == tab)
@@ -526,34 +618,49 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
     private func updateStatusItem() {
         guard let button = status.button else { return }
         if model.menuBarNetwork {
-            status.length = StatusBarLayout.networkLength
+            let merged = model.menuBarNetworkStyle == 1
+            status.length = merged ? StatusBarLayout.mergedLength : StatusBarLayout.networkLength
             button.image = nil
             button.imagePosition = .noImage
             button.alignment = .center
-            button.cell?.wraps = true
-            button.cell?.usesSingleLineMode = false
-            button.cell?.lineBreakMode = .byClipping
-            let paragraph = NSMutableParagraphStyle()
-            paragraph.alignment = .center
-            paragraph.minimumLineHeight = StatusBarLayout.networkLineHeight
-            paragraph.maximumLineHeight = StatusBarLayout.networkLineHeight
-            button.attributedTitle = NSAttributedString(
-                string: model.networkMenuTitle,
-                attributes: [
-                    .font: StatusBarLayout.networkFont,
-                    .paragraphStyle: paragraph,
-                    .foregroundColor: NSColor.labelColor,
-                ]
-            )
-            button.toolTip = "菜鱼 · \(model.networkConnection.title) · \(model.networkTitleLines.joined(separator: " "))\n右键查看网络波动与流量"
+            button.cell?.wraps = false
+            button.cell?.usesSingleLineMode = true
+            button.attributedTitle = NSAttributedString(string: "")
+            if speedView.superview == nil {
+                speedView.translatesAutoresizingMaskIntoConstraints = false
+                button.addSubview(speedView)
+                NSLayoutConstraint.activate([
+                    speedView.leadingAnchor.constraint(equalTo: button.leadingAnchor),
+                    speedView.trailingAnchor.constraint(equalTo: button.trailingAnchor),
+                    speedView.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+                    speedView.heightAnchor.constraint(equalToConstant: 22),
+                ])
+            }
+            speedView.isHidden = false
+            let title: String
+            if merged {
+                let lines = model.networkTitleLines
+                let down = lines.first ?? "↓0B"
+                let up = lines.count > 1 ? lines[1] : "↑0B"
+                let cpu = model.usage.cpu.map { " \($0)%" } ?? " --%"
+                title = "\(down)\(cpu)\n\(up)"
+            } else {
+                title = model.networkMenuTitle
+            }
+            speedView.update(text: title, merged: merged)
+            let lines = model.networkTitleLines
+            button.setAccessibilityLabel("菜鱼网速" + (lines.isEmpty ? " " + title : " " + lines.joined(separator: " ")))
+            button.toolTip = "菜鱼 · \(model.networkConnection.title) · \(lines.joined(separator: " "))" + (merged ? " · CPU \(model.usage.cpu.map { "\($0)%" } ?? "—")" : "") + "\n右键查看网络波动与流量"
         } else {
             status.length = StatusBarLayout.iconLength
+            speedView.isHidden = true
             button.image = Self.menuFish
             button.imagePosition = .imageOnly
             button.alignment = .center
             button.cell?.wraps = false
             button.cell?.usesSingleLineMode = true
             button.attributedTitle = NSAttributedString(string: "")
+            button.setAccessibilityLabel("菜鱼 Mac 小助手")
             button.toolTip = "菜鱼 Mac 小助手 · 全景调度台 / 电池 / 风扇 / 硬件 / 键盘记录 / 活动 / 剪贴板 / 组件 / 窗口 / 截图 / Wi‑Fi / 菜单栏整理"
         }
     }
@@ -592,10 +699,29 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
         ScreenshotLabModel.shared.imageCopied = { [weak model] in model?.syncClipboardChangeCount() }
         let manager = HotKeyManager.shared
         manager.onWindowSwitcher = { forward in
-            DispatchQueue.main.async { WindowSwitcherController.shared.trigger(forward: forward) }
+            DispatchQueue.main.async { WindowSwitcherController.shared.trigger(forward: forward, scope: .all) }
+        }
+        manager.onWindowSwitcherApp = { forward in
+            DispatchQueue.main.async { WindowSwitcherController.shared.trigger(forward: forward, scope: .currentApp) }
+        }
+        manager.onWindowSwitcherSpace = { forward in
+            DispatchQueue.main.async { WindowSwitcherController.shared.trigger(forward: forward, scope: .currentSpace) }
         }
         manager.onCommandCenter = {
             DispatchQueue.main.async { CommandCenterController.shared.toggle() }
+        }
+        manager.onCommandPalette = {
+            DispatchQueue.main.async { CommandPaletteController.shared.toggle() }
+        }
+        manager.onMenuBarPin = { [weak self] slot in
+            DispatchQueue.main.async {
+                guard let self, self.model.menuBarPinnedSlots.indices.contains(slot),
+                      let bundle = self.model.menuBarPinnedSlots[slot] else {
+                    self?.model.menuBarOrganizerMessage = "该单项热键槽位还没有固定应用。"
+                    return
+                }
+                self.organizer?.openMenuItem(bundle)
+            }
         }
         manager.onRegionCapture = {
             DispatchQueue.main.async { ScreenshotLabModel.shared.captureRegionAndPin() }
@@ -610,6 +736,86 @@ final class Delegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Widget
         model.syncWidgets = { [weak self] in self?.syncWidgets() }
         model.resetWidgets = { [weak self] in self?.resetWidgetPositions() }
         model.resetWidget = { [weak self] kind in self?.resetWidget(kind) }
+        model.syncGlanceBar = { [weak self] in
+            guard let self else { return }
+            GlanceBarController.shared.sync(model: self.model, enabled: self.model.glanceBarEnabled)
+        }
+    }
+
+    // MARK: 0.11 命令面板 / URL Scheme 路由
+
+    private func openPopupFromOverlay() {
+        guard !model.pond.isPreview else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        if !popup.isShown { togglePopup() }
+    }
+
+    private func openPageFromOverlay(_ page: Int) {
+        guard !model.pond.isPreview else { return }
+        model.page = page
+        if page == AppPage.settings { model.settingsRequestToken += 1 }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            NSApp.activate(ignoringOtherApps: true)
+            self.resize(page)
+            if !self.popup.isShown { self.togglePopup() }
+        }
+    }
+
+    /// caiyu://battery · caiyu://menubar · caiyu://overview · caiyu://screenshot?action=capture
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let url = urls.first, url.scheme?.lowercased() == "caiyu" else { return }
+        handleCaiyuURL(url)
+    }
+
+    private func handleCaiyuURL(_ url: URL) {
+        let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let items = components?.queryItems ?? []
+        let action = items.first(where: { $0.name == "action" })?.value?.lowercased() ?? ""
+        var key = (url.host ?? "").lowercased()
+        if let pageParam = items.first(where: { $0.name == "page" })?.value { key = pageParam.lowercased() }
+        if !action.isEmpty { key = action }
+        let map: [String: Int] = ["battery": AppPage.battery, "fan": AppPage.fan, "hardware": AppPage.hardware,
+                                  "keyboard": AppPage.keyboard, "pond": AppPage.keyboard, "activity": AppPage.activity,
+                                  "insights": AppPage.activity, "clipboard": AppPage.clipboard, "widgets": AppPage.widgets,
+                                  "windows": AppPage.windows, "screenshot": AppPage.screenshot, "wifi": AppPage.wifi,
+                                  "menubar": AppPage.menuBar, "settings": AppPage.settings]
+        switch key {
+        case "overview", "command", "commandcenter":
+            DispatchQueue.main.async { CommandCenterController.shared.show() }
+        case "palette", "search":
+            DispatchQueue.main.async { CommandPaletteController.shared.show() }
+        case "capture", "screenshot-capture":
+            DispatchQueue.main.async { ScreenshotLabModel.shared.captureRegionAndPin() }
+        case "clipboard-pause", "pause-clipboard":
+            model.clipboardPaused.toggle()
+        case "keyboard-snooze", "pause-keyboard":
+            model.pond.snooze(minutes: 5)
+        case "theme":
+            model.light.toggle()
+        case "glance", "glance-on":
+            model.glanceBarEnabled = true
+        case "glance-off":
+            model.glanceBarEnabled = false
+        case "organizer", "toggle-organizer":
+            model.setMenuBarOrganizer(!model.menuBarOrganizerEnabled)
+        case "organizer-collapse":
+            model.toggleMenuBarOrganizerCollapsedAction()
+        case "fan-auto":
+            model.fan.restoreAuto()
+        default:
+            if let page = map[key] {
+                if page == AppPage.settings {
+                    model.page = page
+                    model.settingsRequestToken += 1
+                    openPopupFromOverlay()
+                } else {
+                    openPageFromOverlay(page)
+                }
+            } else if key == "screenshot" {
+                openPageFromOverlay(AppPage.screenshot)
+            }
+        }
     }
 
     func syncWidgets() {

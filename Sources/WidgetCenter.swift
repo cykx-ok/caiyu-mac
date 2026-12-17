@@ -50,6 +50,10 @@ struct WidgetCenterView: View {
                 .accessibilityLabel("搜索组件或模板")
             }
             searchField
+            if tab == .mine {
+                sceneStrip
+                statusPill
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
                     if tab == .mine { mineList } else { templateList }
@@ -58,6 +62,34 @@ struct WidgetCenterView: View {
                 .padding(.horizontal, 1).padding(.bottom, 4)
             }
             .scrollIndicators(.visible)
+        }
+    }
+
+    private var sceneStrip: some View {
+        HStack(spacing: 5) {
+            ForEach(WidgetScenePreset.allCases, id: \.rawValue) { scene in
+                let active = model.widgetScene == scene
+                Button { model.applyWidgetScene(scene) } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: scene.icon).font(.system(size: 9.5, weight: .semibold))
+                        Text(scene.title).font(.system(size: 10.5, weight: .semibold))
+                    }
+                    .frame(maxWidth: .infinity).padding(.vertical, 5)
+                    .foregroundColor(active ? model.mint : model.ink.opacity(0.8))
+                    .background(active ? model.mint.opacity(0.14) : model.muted.opacity(0.075), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(active ? model.mint.opacity(0.28) : model.hairline, lineWidth: 1))
+                }
+                .buttonStyle(.plain).help(scene.detail).accessibilityLabel("应用\(scene.title)组件场景")
+            }
+        }
+    }
+
+    private var statusPill: some View {
+        HStack(spacing: 5) {
+            StatusChip(text: "状态胶囊", icon: "capsule", color: model.mint)
+            StatusChip(text: "CPU \(model.usage.cpu.map { "\($0)%" } ?? "—")", icon: "cpu", color: model.apricot)
+            StatusChip(text: "电量 \(model.power.charge)", icon: "battery.75", color: model.mint)
+            Spacer(minLength: 0)
         }
     }
 

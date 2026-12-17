@@ -366,6 +366,9 @@ final class ScreenshotLabModel: ObservableObject {
     @Published private(set) var message = ""
     @Published private(set) var capturing = false
     @Published private(set) var recognizing = false
+    @Published var autoOCR = false
+    @Published var redactions: [CGRect] = []
+    @Published var redactMode = false
     let preview: Bool
     static let shared = ScreenshotLabModel()
 
@@ -432,10 +435,47 @@ final class ScreenshotLabModel: ObservableObject {
         case .success(let shot):
             current = shot
             ocrText = ""
-            message = fromClipboard ? "已读取剪贴板图片 \(shot.width)×\(shot.height)，仅保存在内存。" : "已截取 \(shot.width)×\(shot.height)，仅保存在内存。"
+            redactions = []
+            redactMode = false
+            message = fromClipboard ? "已读取剪贴板图片 \(shot.width)×\(shot.height)，仅保存在内存。" : "截后预览 · 已截取 \(shot.width)×\(shot.height)，可钉图 / 复制 / 打码 / OCR。"
+            if autoOCR && !preview { recognize(autoCopy: true) }
         case .failure(let failure):
             message = failure.message
         }
+    }
+
+    /// 返回叠加打码后的图片；没有打码时直接用原图。
+    func displayShot() -> ShotImage? {
+        guard let current else { return nil }
+        guard !redactions.isEmpty else { return current }
+        let width = current.width, height = current.height
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return current }
+        context.draw(current.cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+        context.setFillColor(CGColor(red: 0.03, green: 0.05, blue: 0.08, alpha: 1))
+        for rect in redactions {
+            let x = max(0, min(1, rect.minX)) * CGFloat(width)
+            let w = (min(1, rect.maxX) - max(0, rect.minX)) * CGFloat(width)
+            let top = max(0, min(1, rect.minY)) * CGFloat(height)
+            let h = (min(1, rect.maxY) - max(0, rect.minY)) * CGFloat(height)
+            guard w > 1, h > 1 else { continue }
+            context.fill(CGRect(x: x, y: CGFloat(height) - top - h, width: w, height: h))
+        }
+        guard let output = context.makeImage(), let shot = ShotImage.make(cgImage: output) else { return current }
+        return shot
+    }
+
+    func addRedaction(_ normalized: CGRect) {
+        let rect = normalized.standardized.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+        guard rect.width > 0.01, rect.height > 0.01 else { return }
+        redactions.append(rect)
+        message = "已添加打码（\(redactions.count) 处）；复制或钉图时自动应用。"
+    }
+
+    func clearRedactions() {
+        redactions = []
+        redactMode = false
+        message = "已清除全部打码。"
     }
 
     @discardableResult
@@ -448,7 +488,7 @@ final class ScreenshotLabModel: ObservableObject {
         }
         let copy: (String) -> Void = copyText
         let copied: () -> Void = imageCopied
-        let shown = ScreenshotPinManager.shared.show(shot: current, copyText: copy, imageCopied: copied)
+        let shown = ScreenshotPinManager.shared.show(shot: displayShot() ?? current, copyText: copy, imageCopied: copied)
         message = shown ? "已钉到桌面；可在钉图上复制图片或运行本机 OCR。" : "无法钉住更多图片。"
         return shown
     }
@@ -456,9 +496,10 @@ final class ScreenshotLabModel: ObservableObject {
     func copyImage() {
         guard let current else { return }
         guard !preview else { message = "示例模式不改动剪贴板。"; return }
-        ScreenshotImageCodec.writeImage(current, to: board)
+        let output = displayShot() ?? current
+        ScreenshotImageCodec.writeImage(output, to: board)
         imageCopied()
-        message = "图片已复制到剪贴板。"
+        message = redactions.isEmpty ? "图片已复制到剪贴板。" : "已复制打码后的图片（\(redactions.count) 处打码）。"
     }
 
     func copyOCRText() {
@@ -468,11 +509,11 @@ final class ScreenshotLabModel: ObservableObject {
         message = "已复制识别文字，不加入剪贴板文本历史。"
     }
 
-    func recognize() {
+    func recognize(autoCopy: Bool = false) {
         guard let current, !recognizing else { return }
         recognizing = true
         ocrText = ""
-        message = "正在本机识别文字…"
+        message = autoCopy ? "截后预览 · 正在本机 OCR 并准备复制文字…" : "正在本机识别文字…"
         let image = current.cgImage
         LocalOCR.recognize(image) { [weak self] result in
             DispatchQueue.main.async {
@@ -481,7 +522,14 @@ final class ScreenshotLabModel: ObservableObject {
                 switch result {
                 case .success(let text):
                     self.ocrText = text
-                    self.message = text.isEmpty ? "未识别到文字。" : "已在本机识别，文字只留在内存。"
+                    if text.isEmpty {
+                        self.message = "未识别到文字。"
+                    } else if autoCopy && !self.preview {
+                        self.copyText(text)
+                        self.message = "已识别并复制文字，不加入剪贴板文本历史。"
+                    } else {
+                        self.message = "已在本机识别，文字只留在内存。"
+                    }
                 case .failure:
                     self.message = "文字识别失败，请重试。"
                 }
@@ -525,6 +573,7 @@ struct ScreenshotLabView: View {
             Text("截图和 OCR 只在本机处理，图片与识别文字只留在内存，退出应用即清除。钉图是应用管理的浮动窗口，不是系统小组件。")
                 .font(.system(size: 11)).foregroundColor(model.muted).fixedSize(horizontal: false, vertical: true)
         }
+        .onAppear { lab.autoOCR = model.screenshotAutoOCR }
     }
 
     private var captureCard: some View {
@@ -594,13 +643,22 @@ struct ScreenshotLabView: View {
                 Spacer(minLength: 4)
                 Text("\(shot.width) × \(shot.height) · 仅内存").font(.system(size: 11)).foregroundColor(model.muted).monospacedDigit()
             }
-            Image(nsImage: shot.image)
-                .resizable().scaledToFit()
-                .frame(maxWidth: .infinity).frame(maxHeight: 176)
-                .background(model.muted.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(model.hairline, lineWidth: 1))
-                .accessibilityLabel("当前截图预览，\(shot.width) 乘 \(shot.height)")
+            HStack(spacing: 6) {
+                StatusChip(text: "截后预览", icon: "bolt.fill", color: model.mint)
+                Text(lab.redactMode ? "在预览上拖拽框选要打码的区域" : (lab.redactions.isEmpty ? "可直接钉图 / 复制 / OCR" : "已打码 \(lab.redactions.count) 处"))
+                    .font(.system(size: 10.5, weight: .medium)).foregroundColor(lab.redactMode ? model.apricot : model.muted)
+                Spacer(minLength: 2)
+                Button(lab.redactMode ? "完成打码" : "打码") {
+                    lab.redactMode.toggle()
+                    if lab.redactMode { lab.redactions = [] }
+                }
+                .buttonStyle(PondActionStyle(model: model, prominent: lab.redactMode))
+                .disabled(lab.preview)
+                if !lab.redactions.isEmpty {
+                    Button("清除") { lab.clearRedactions() }.buttonStyle(PondActionStyle(model: model))
+                }
+            }
+            previewCanvas(shot)
             HStack(spacing: 6) {
                 Button {
                     lab.pinCurrent()
@@ -609,7 +667,7 @@ struct ScreenshotLabView: View {
                 .disabled(lab.preview || pins.pinned.count >= ScreenshotPinManager.limit)
                 Button {
                     lab.copyImage()
-                } label: { Label("复制图片", systemImage: "doc.on.doc").frame(maxWidth: .infinity) }
+                } label: { Label(lab.redactions.isEmpty ? "复制图片" : "复制打码图", systemImage: "doc.on.doc").frame(maxWidth: .infinity) }
                 .buttonStyle(PondActionStyle(model: model))
                 .disabled(lab.preview)
                 Button {
@@ -618,8 +676,48 @@ struct ScreenshotLabView: View {
                 .buttonStyle(PondActionStyle(model: model))
                 .disabled(lab.recognizing || lab.preview)
             }
+            HStack(spacing: 6) {
+                Text("截后自动 OCR 并复制文字").font(.system(size: 11, weight: .medium))
+                Spacer(minLength: 2)
+                CaiyuSwitch(model: model, label: "截后自动 OCR 并复制文字", isOn: Binding(
+                    get: { model.screenshotAutoOCR },
+                    set: { model.screenshotAutoOCR = $0; lab.autoOCR = $0 }
+                ))
+            }
         }
         .caiyuCard(model, shadow: false)
+    }
+
+    private func previewCanvas(_ shot: ShotImage) -> some View {
+        GeometryReader { geo in
+            ZStack(alignment: .topLeading) {
+                Image(nsImage: shot.image)
+                    .resizable().scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(model.muted.opacity(0.08))
+                ForEach(Array(lab.redactions.enumerated()), id: \.offset) { _, rect in
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .fill(Color.black.opacity(0.9))
+                        .overlay(RoundedRectangle(cornerRadius: 3).stroke(model.apricot.opacity(0.7), lineWidth: 1))
+                        .frame(width: rect.width * geo.size.width, height: rect.height * geo.size.height)
+                        .offset(x: rect.minX * geo.size.width, y: rect.minY * geo.size.height)
+                }
+            }
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 4)
+                    .onEnded { value in
+                        guard lab.redactMode, !lab.preview else { return }
+                        let start = CGPoint(x: value.startLocation.x / geo.size.width, y: value.startLocation.y / geo.size.height)
+                        let end = CGPoint(x: value.location.x / geo.size.width, y: value.location.y / geo.size.height)
+                        lab.addRedaction(CGRect(x: min(start.x, end.x), y: min(start.y, end.y), width: abs(end.x - start.x), height: abs(end.y - start.y)))
+                    }
+            )
+        }
+        .frame(maxWidth: .infinity).frame(height: 176)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(model.hairline, lineWidth: 1))
+        .accessibilityLabel("当前截图预览，\(shot.width) 乘 \(shot.height)")
     }
 
     private var emptyCard: some View {

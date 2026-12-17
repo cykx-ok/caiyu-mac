@@ -7,6 +7,8 @@ struct PondLog: Codable {
         var counts: [Int: Int] = [:]
         var hours = Array(repeating: 0, count: 24)
         var shortcuts = 0
+        /// 0.11 按应用汇总的今日输入次数（只存 bundle id，不存标题或键位内容）。
+        var appCounts: [String: Int] = [:]
         var total: Int { counts.values.reduce(0, +) }
 
         init() {}
@@ -16,6 +18,7 @@ struct PondLog: Codable {
             counts = try container.decodeIfPresent([Int: Int].self, forKey: .counts) ?? [:]
             hours = try container.decodeIfPresent([Int].self, forKey: .hours) ?? Array(repeating: 0, count: 24)
             shortcuts = try container.decodeIfPresent(Int.self, forKey: .shortcuts) ?? 0
+            appCounts = try container.decodeIfPresent([String: Int].self, forKey: .appCounts) ?? [:]
             guard hours.count == 24, PondLog.validBuckets(hours), PondLog.validCounter(shortcuts),
                   PondLog.validCounts(counts) else {
                 throw DecodingError.dataCorruptedError(forKey: .counts, in: container, debugDescription: "键位或时段统计无效")
@@ -26,6 +29,7 @@ struct PondLog: Codable {
             for (code, count) in other.counts { counts[code, default: 0] += count }
             for hour in hours.indices { hours[hour] += other.hours[hour] }
             shortcuts += other.shortcuts
+            for (app, count) in other.appCounts { appCounts[app, default: 0] += count }
         }
     }
 
@@ -128,7 +132,7 @@ struct PondLog: Codable {
         days = days.filter { $0.key >= earliest && $0.key <= today }
     }
 
-    mutating func add(_ code: Int, at now: Date, shortcut: Bool = false) {
+    mutating func add(_ code: Int, at now: Date, shortcut: Bool = false, app: String? = nil) {
         let date = Calendar.current.startOfDay(for: now)
         if days[date] == nil { trim(now) }
         var day = days[date] ?? Day()
@@ -136,6 +140,7 @@ struct PondLog: Codable {
         let hour = Calendar.current.component(.hour, from: now)
         day.hours[hour] += 1
         if shortcut { day.shortcuts += 1 }
+        if let app { day.appCounts[app, default: 0] += 1 }
         days[date] = day
         lifetime += 1
 
@@ -509,6 +514,9 @@ final class Pond: ObservableObject {
     private var today = Calendar.current.startOfDay(for: Date())
     @Published private(set) var log = PondLog()
     @Published private(set) var enabled = false
+    @Published private(set) var snoozeUntil: Date?
+    private var snoozeTimer: Timer?
+    private var snoozeWasActive = false
     @Published var needsPermission = false
     @Published private(set) var news: [String] = []
     @Published private(set) var wasPaused = false
@@ -656,6 +664,7 @@ final class Pond: ObservableObject {
     /// 默认开启；系统已授权时启动直接续上，不主动弹系统授权。
     /// 未授权时标记 needsPermission，等用户在权限向导或系统设置授权后自动开始。
     func resume() {
+        guard defaults != nil else { return }
         guard storageIssue == nil, Self.wantsAuto(in: defaults), !enabled else { return }
         guard CGPreflightListenEventAccess() else { needsPermission = true; return }
         guard armTap() else { needsPermission = true; return }
@@ -664,6 +673,9 @@ final class Pond: ObservableObject {
     }
 
     func start() {
+        snoozeUntil = nil
+        snoozeTimer?.invalidate()
+        snoozeTimer = nil
         guard !enabled, defaults != nil, storageIssue == nil else { return }
         if !CGPreflightListenEventAccess() {
             pendingStart = true
@@ -677,7 +689,32 @@ final class Pond: ObservableObject {
         defaults?.set(true, forKey: Self.autoKey)
     }
 
+    /// 临时暂停记录，不修改「默认自动开启」偏好；时间到后若仍希望开启则自动续上。
+    func snooze(minutes: Int) {
+        guard minutes > 0, defaults != nil else { return }
+        snoozeWasActive = enabled || Self.wantsAuto(in: defaults)
+        snoozeUntil = Date().addingTimeInterval(Double(minutes) * 60)
+        if enabled { enabled = false; stopTap() }
+        snoozeTimer?.invalidate()
+        snoozeTimer = Timer.scheduledTimer(withTimeInterval: Double(minutes) * 60, repeats: false) { [weak self] _ in
+            self?.endSnooze()
+        }
+    }
+
+    func endSnooze() {
+        let shouldResume = snoozeWasActive
+        snoozeUntil = nil
+        snoozeTimer?.invalidate()
+        snoozeTimer = nil
+        snoozeWasActive = false
+        if shouldResume, Self.wantsAuto(in: defaults), !enabled { resume() }
+    }
+
     func pause() {
+        snoozeUntil = nil
+        snoozeTimer?.invalidate()
+        snoozeTimer = nil
+        snoozeWasActive = false
         if enabled { wasPaused = true }
         pendingStart = false
         enabled = false
@@ -798,7 +835,7 @@ final class Pond: ObservableObject {
         guard enabled, !IsSecureEventInputEnabled() else { return }
         let achievements = log.career.achievements.keys
         let species = log.career.species.keys
-        log.add(code, at: Date(), shortcut: shortcut)
+        log.add(code, at: Date(), shortcut: shortcut, app: NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "unknown")
         dirty = true
         guard log.career.achievements.count != achievements.count || log.career.species.count != species.count else { return }
         let unlocked = Self.unlockFeedback(log, excludingAchievements: Set(achievements), excludingSpecies: Set(species))
